@@ -31,7 +31,9 @@
  * 0.7.15 : ce script ne marque AUCUNE rangée et ne juge aucun groupe : x.css masque seulement, un par un, des
  * contrôles secondaires identifiés par eux-mêmes (data-testid / lien de statistiques), jamais un conteneur, une rangée
  * ni un post cité entier (aperçu, poster, carte, image ou lecteur différé, texte libre : rendu natif intact). → / OK
- * visent les vrais J'aime / Enregistrer de CE post (rangée = [role=group] le plus interne, jamais un post cité).
+ * visent les vrais J'aime / Enregistrer de CE post (rangée = [role=group] le plus interne qui les contient tous ;
+ * sans groupe commun, repli strict à deux vrais <button> propres de genres distincts ; jamais un post cité ;
+ * restauration par GENRE, jamais par rang).
  * Bandeau d'aide (0.7.15) : bande opaque pleine largeur en bas (x.css) — aucun texte de post ne passe à côté ou
  * au travers ; la zone de lecture reste au-dessus (bottomLimit), aucun défilement ajouté.
  */
@@ -81,13 +83,17 @@
   let toastTimer = 0;
   let refreshTimer = 0;
   let sharing = false;
-  // mode actions : bouton au focus, permalien du post au moment du choix (DOM réutilisé par X = refus), rang du bouton
+  // mode actions : bouton au focus, permalien du post au moment du choix (DOM réutilisé par X = refus), genre du bouton
   let actEl = null;
   // Reconnaissance pour le refus uniquement : X peut réutiliser un bouton après exitActions(),
   // sans son data-testid ni son anneau. Ne retient ni le nœud retiré, ni l'identité du post.
   const chosenButtons = new WeakSet();
   let actKey = null;
-  let actIdx = 0;
+  // GENRE du bouton choisi (0 = J'aime/Aimé, 1 = Enregistrer/Enregistré), jamais son rang : X peut retirer le bouton
+  // choisi et laisser l'autre au même rang. Seule la bascule du MÊME genre (J'aime -> Aimé) est restaurée.
+  let actKind = -1;
+  // OK après une sortie forcée (cible perdue ou bloquée) : consommé, jamais une ouverture du post, jusqu'à une flèche
+  let staleOk = false;
   let leftGuardUntil = 0;
   // nav.js (document_start, MÊME monde isolé de l'extension) : fenêtre modale, champs quittables, sonde
   const NAV = window.__otvxNav || null;
@@ -146,11 +152,15 @@
     for (const [e, v] of want) { if (e.getAttribute(LANE_ATTR) !== v) { e.setAttribute(LANE_ATTR, v); } }
   }
 
-  // ---- rangée d'actions : [role=group] LE PLUS INTERNE de ce post qui porte un de SES boutons (jamais ceux d'un
-  // post cité). Lecture seule : aucun attribut posé, rien masqué ici (x.css ne vise que des contrôles identifiés)
+  // ---- rangée d'actions : [role=group] LE PLUS INTERNE de ce post qui contient TOUS ses boutons d'action visibles
+  // (0.7.23+ : un J'aime seul dans un groupe imbriqué ne rend plus son voisin Enregistrer inatteignable ; jamais les
+  // boutons d'un post cité ni un bouton masqué ; boutons hors de tout groupe ignorés ; aucun groupe commun : null,
+  // repli strict splitRow). Lecture seule : aucun attribut posé, rien masqué ici (x.css ne vise que des contrôles identifiés)
   function rowOf(post) {
-    const gs = own(post, '[role="group"]').filter((g) =>
-      Array.from(g.querySelectorAll(ACTION_SEL)).some((b) => ownerPost(b) === post));
+    const all = own(post, '[role="group"]');
+    const bs = Array.from(post.querySelectorAll(ACTION_SEL)).filter((b) =>
+      ownerPost(b) === post && usable(b) && all.some((g) => g.contains(b)));
+    const gs = bs.length ? all.filter((g) => bs.every((b) => g.contains(b))) : [];
     return gs.find((g) => !gs.some((h) => h !== g && g.contains(h))) || null;
   }
 
@@ -214,6 +224,7 @@
   // ---- focus des posts
   function setFocus(post) {
     exitActions();
+    staleOk = false;
     if (focused && focused !== post) { focused.classList.remove("otvx-focus"); }
     focused = post;
     focusedKey = post ? permalink(post) : null;
@@ -256,25 +267,48 @@
   function actionBar(post) {
     return rowOf(post);   // même groupe mixte : seuls les boutons de CE post sont retenus (actions)
   }
+  // ---- rangée SCINDÉE (aucun [role=group] propre ne contient tous les boutons) : repli STRICT, sinon rien.
+  // Exactement deux éléments d'action propres et visibles dans tout le post (groupés ou non), de genres distincts
+  // (un J'aime/Aimé + un Enregistrer/Enregistré), chacun VRAI <button> (activation native par OK) qui ne peut envoyer
+  // aucun formulaire (type=button, ou hors de tout <form>), jamais un lien ni un rôle imité, dans un [role=group]
+  // propre. Post cité, bouton masqué/désactivé, doublon, troisième élément ou contrôle non natif : liste vide.
+  // Groupe commun : rowOf seul décide (jamais ce repli).
+  function nativeAction(b) {
+    return b.tagName === "BUTTON" && (b.type === "button" || !b.form);
+  }
+  function splitRow(post) {
+    const groups = own(post, '[role="group"]');
+    const bs = own(post, ACTION_SEL).filter(usable);
+    if (bs.length !== 2 || kindOf(bs[0]) === kindOf(bs[1])) { return []; }
+    if (!bs.every((b) => nativeAction(b) && groups.some((g) => g.contains(b)))) { return []; }
+    if (groups.some((g) => bs.every((b) => g.contains(b)))) { return []; }
+    return bs;
+  }
   function actions(post) {
-    const bar = post && post.isConnected ? actionBar(post) : null;
-    if (!bar) { return []; }
-    return Array.from(bar.querySelectorAll(ACTION_SEL)).filter((b) => ownerPost(b) === post && usable(b))
-      .slice(0, ACTIONS_MAX);
+    if (!post || !post.isConnected) { return []; }
+    const bar = actionBar(post);
+    const list = bar ? Array.from(bar.querySelectorAll(ACTION_SEL)).filter((b) => ownerPost(b) === post && usable(b))
+      : splitRow(post);
+    return list.slice(0, ACTIONS_MAX);
   }
   function actionButton(node) {   // reconnaître le bouton même si sa cellule perd son marqueur ; actionValid vérifie le post
     return !!node && node.nodeType === 1 && (chosenButtons.has(node) || node.matches(ACTION_SEL));
+  }
+  // genre d'après le data-testid COURANT (paires de ACTION_TESTIDS) ; -1 : plus un bouton d'action reconnu
+  function kindOf(node) {
+    const i = node && node.nodeType === 1 ? ACTION_TESTIDS.indexOf(node.getAttribute("data-testid")) : -1;
+    return i < 0 ? -1 : i >> 1;
   }
   function clearActMarks(keep) {   // anneau d'action : jamais sur un autre nœud (copie ou remplaçant posé par X)
     for (const n of Array.from(document.querySelectorAll("[" + ACT_ATTR + "]"))) {
       if (n !== keep) { n.removeAttribute(ACT_ATTR); }
     }
   }
-  function focusAction(btn, idx) {
+  function focusAction(btn) {
     clearActMarks(btn);
     chosenButtons.add(btn);
     actEl = btn;
-    actIdx = idx;
+    actKind = kindOf(btn);
     btn.setAttribute(ACT_ATTR, "");
     focused.setAttribute(ACTING_ATTR, "");
     try { btn.focus({ preventScroll: true }); } catch (err) { /* retiré */ }
@@ -288,25 +322,28 @@
     const was = !!actEl;
     actEl = null;
     actKey = null;
-    actIdx = 0;
+    actKind = -1;
     if (was) { ensureHelp(!!help); }
   }
   function leaveButton(node) {   // bouton d'action au focus (choisi ou non) : focus rendu au post, rien d'activé
     if (node !== actEl) { try { node.blur(); } catch (err) { /* retiré */ } }
     exitActions();
   }
-  function quitActions() {   // sortie SANS cible vérifiable : ← immédiat absorbé (jamais un partage accidentel)
+  function quitActions() {   // sortie SANS cible vérifiable : ← immédiat absorbé (jamais un partage accidentel) et OK
+    // consommé jusqu'à une flèche (jamais l'ouverture du post par un OK destiné au bouton perdu)
     exitActions();
     leftGuardUntil = performance.now() + LEFT_GUARD_MS;
+    staleOk = true;
   }
-  // X a remplacé le bouton choisi (J'aime -> Aimé) : focus remis au MÊME rang du MÊME post (permalien inchangé) ;
-  // focus seulement, jamais une activation ; faux si la cible n'est plus vérifiable
+  // X a remplacé le bouton choisi (J'aime -> Aimé) : focus remis à l'UNIQUE bouton du MÊME genre du MÊME post
+  // (permalien inchangé) ; focus seulement, jamais une activation ; faux si la cible n'est plus vérifiable — genre
+  // disparu (J'aime retiré, Enregistrer resté au même rang) ou ambigu : jamais un bouton d'un autre genre
   function restoreAct() {
     if (!actEl || actEl.isConnected || !focused || !focused.isConnected || actKey === null ||
-        permalink(focused) !== actKey) { return false; }
-    const list = actions(focused);
-    if (!list[actIdx]) { return false; }
-    focusAction(list[actIdx], actIdx);
+        actKind < 0 || permalink(focused) !== actKey) { return false; }
+    const same = actions(focused).filter((b) => kindOf(b) === actKind);
+    if (same.length !== 1) { return false; }
+    focusAction(same[0]);
     return true;
   }
   function enterActions() {
@@ -319,7 +356,7 @@
     const list = actions(focused);
     if (!key || key !== focusedKey || !list.length) { toast(MSG_NOACT); return; }
     actKey = key;
-    focusAction(list[0], 0);
+    focusAction(list[0]);
   }
   function cycleAction() {
     if (!focused || !focused.isConnected || permalink(focused) !== actKey) { exitActions(); toast(MSG_STALE); return; }
@@ -327,15 +364,15 @@
     if (!list.length) { exitActions(); toast(MSG_NOACT); return; }
     const i = list.indexOf(actEl);
     const j = i < 0 ? 0 : (i + 1) % list.length;
-    focusAction(list[j], j);
+    focusAction(list[j]);
   }
   // OK sur un bouton d'action : laissé à Chromium SEULEMENT si c'est le bouton choisi, au focus réel, du post choisi,
-  // toujours du même permalien et toujours dans sa rangée visible
+  // toujours du même permalien, toujours dans sa rangée visible et toujours du MÊME genre (X peut muer le nœud sur place)
   function actionValid(node) {
     return !!actEl && node === actEl && actEl.isConnected && !!focused && focused.isConnected &&
            !!NAV && !!focused.closest(COLUMN_SEL) && NAV.renderedPost(focused) &&
            ownerPost(actEl) === focused && actKey !== null && permalink(focused) === actKey &&
-           actions(focused).indexOf(actEl) >= 0;
+           actKind >= 0 && kindOf(actEl) === actKind && actions(focused).indexOf(actEl) >= 0;
   }
 
   // ---- OK : permalien du post au focus (même origine, format exact)
@@ -351,6 +388,7 @@
     const onPost = !ae || ae === document.body || ae === document.documentElement || ae === focused ||
                    (focused && focused.contains(ae) && !control(ae));
     if (!focused || !focused.isConnected || !onPost) { return false; }   // bouton/lien/champ au focus : natif
+    if (staleOk) { toast(MSG_STALE); return true; }   // OK destiné à un bouton perdu : rien d'ouvert
     const p = permalink(focused);
     if (!p || p !== focusedKey || !NAV || !NAV.renderedPost(focused)) { return true; }   // consume stale OK
     location.assign(p);
@@ -406,7 +444,7 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         if (NAV) { NAV.markHandled(e); }
-        if (!e.repeat) { leaveButton(ae); toast(MSG_STALE); }
+        if (!e.repeat) { leaveButton(ae); staleOk = true; toast(MSG_STALE); }
       }
       return;   // verified native button: no substitute action
     }
@@ -417,19 +455,21 @@
       ae.blur();
     }
     // Intention « actions » sans cible vérifiable (X a remplacé le bouton juste après OK : focus retombé sur la page ou
-    // le post AVANT le prochain refresh) : ← sort SANS partager, OK n'ouvre ni n'active rien (focus remis au même rang
-    // s'il est vérifiable), → idem, ↑ ↓ normaux. Contrôle DISTINCT au focus : mode quitté, sa commande native reste.
+    // le post AVANT le prochain refresh) : ← sort SANS partager, OK n'ouvre ni n'active rien (focus remis au bouton du
+    // même genre s'il est vérifiable), → idem, ↑ ↓ normaux. Contrôle DISTINCT au focus : mode quitté, sa commande native reste.
     if (actEl && ae !== actEl && !actionButton(ae)) {
       const onPage = !ae || ae === document.body || ae === document.documentElement || (!!focused && focused.contains(ae));
       if (onPage && a !== "up" && a !== "down") {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (NAV) { NAV.markHandled(e); }
-        if (a === "left" || e.repeat || !restoreAct()) { quitActions(); }
+        if (a === "left") { quitActions(); staleOk = false; }   // retour explicite au post : OK l'ouvrira ensuite
+        else if (e.repeat || !restoreAct()) { quitActions(); if (a === "ok" && !e.repeat) { toast(MSG_STALE); } }
         return;
       }
       quitActions();
     }
+    if (a !== "ok") { staleOk = false; }   // une flèche = nouvelle sélection explicite
     let used = false;
     if (a === "ok") {
       used = !e.repeat && open();
@@ -461,13 +501,13 @@
     markLanes(on);
     if (focused && !focused.isConnected) { focused = null; focusedKey = null; }
     if (actEl && document.activeElement !== actEl) {
-      // X a remplacé le bouton (J'aime -> Aimé) dans le MÊME post : focus remis au même rang ; sinon mode quitté,
-      // ← immédiat absorbé (garde de sortie)
+      // X a remplacé le bouton (J'aime -> Aimé) dans le MÊME post : focus remis au bouton du même genre ; sinon mode
+      // quitté, ← immédiat absorbé (garde de sortie) et OK consommé jusqu'à une flèche
       const ae = document.activeElement;
       const keep = on && !dialogOpen() && (!ae || ae === document.body || ae === document.documentElement);
       if (!(keep && restoreAct())) { quitActions(); }
-    } else if (actEl && (!focused || permalink(focused) !== actKey)) {
-      quitActions();   // DOM réutilisé par X pour un autre post : jamais d'action sur un post non choisi
+    } else if (actEl && (!focused || permalink(focused) !== actKey || kindOf(actEl) !== actKind)) {
+      quitActions();   // DOM réutilisé par X pour un autre post, ou bouton muté en un autre genre : jamais d'action
       toast(MSG_STALE);
     }
     ensureHelp(on && !dialogOpen() && (!NAV || NAV.feedReady()));

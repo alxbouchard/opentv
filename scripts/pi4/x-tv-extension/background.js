@@ -8,6 +8,8 @@
  *  - share : envoyé par x.js depuis x.com quand Alex appuie sur ← ; auteur et texte VISIBLES du post au focus, déjà
  *    bornés, re-bornés ici ; un seul appel réseau : POST /api/tv/x/context sur 127.0.0.1 avec la clé TV ;
  *  - home : envoyé par nav.js (toute page x.com) : retour explicite à la page OpenTV /tv (Accueil, ou Retour) ;
+ *  - xremote / xremote_ack : xremote.js (x.com) — attente bornée du Retour PHYSIQUE Samsung relayé par le service, puis
+ *    accusé de la décision de la page (champs fermés, voir plus bas) ;
  *  - probe (canari 0.7.8) : envoyé par nav.js (x.com) ; instantané reconstruit sur une liste FERMÉE (mode, compteurs
  *    move/ok/other/repeat/synthetic, doc_focus/visible, booléens de la dernière touche réelle), page source DÉDUITE de
  *    l'expéditeur (jamais du message) ; + instantané « tv » quand tvkey.js remet la clé, puis à chaque « tvbeat »
@@ -211,6 +213,42 @@ async function pumpProbe() {
   }
 }
 
+// ---------------------------------------------------------------- Retour physique Samsung (xremote.js, xescape)
+// Attente du prochain Retour (op back/exit, id) pour UN document (jeton `page`), puis accusé de sa décision : la page
+// n'agit que sur { ok: true }. Onglet ACTIF seulement ; champs fermés, aucune URL ni contenu de page envoyé.
+const XREMOTE_PATH = "/api/tv/x/remote";
+const XREMOTE_WAIT_MS = 12000;   // > attente du service (8 s), < 30 s (durée de vie d'un service MV3 inactif)
+const XRID_RE = /^[0-9a-f]{16}$/;
+const XREMOTE_RESULTS = new Set(["back", "feed", "modal", "confirm", "exit", "busy"]);
+async function xremote(msg) {
+  const ack = msg.type === "xremote_ack";
+  const hex = (v) => (typeof v === "string" && XRID_RE.test(v) ? v : null);
+  const id = hex(msg.id);
+  const page = hex(msg.page);
+  if (!page || (ack && (!id || !XREMOTE_RESULTS.has(msg.result)))) { return { ok: false }; }
+  const tv = await tvSession();
+  if (!tv.key) { return { ok: false }; }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ack ? FETCH_TIMEOUT_MS : XREMOTE_WAIT_MS);
+  let r = null, j = null;
+  try {
+    r = await fetch(`http://127.0.0.1:${tv.port}${XREMOTE_PATH}${ack ? "/ack" : ""}`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-OpenTV-TV": tv.key },
+      body: JSON.stringify(ack ? { id: id, result: msg.result, page: page } : { since: hex(msg.since), page: page }),
+      credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error", signal: ctl.signal
+    });
+    try { j = await r.json(); } catch (e) { j = null; }
+  } catch (e) {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (r.status === 403 && j && j.error === "tv_key") { await markDead(tv.key); }
+  if (!r.ok || !j || j.ok !== true) { return { ok: false }; }
+  const ev = !ack && XRID_RE.test(j.id) && (j.op === "back" || j.op === "exit");
+  return ack ? { ok: true } : { ok: true, id: ev ? j.id : null, op: ev ? j.op : null };
+}
+
 async function goTv(tabId) {
   const tv = await tvSession();
   await chrome.tabs.update(tabId, { url: `http://127.0.0.1:${tv.port}/tv` });
@@ -303,6 +341,11 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   if (msg.type === "xentry" && fromX(sender)) {   // saisie de l'identifiant par téléphone : relais fermé
     xentry(msg).then(respond, () => respond({ ok: false }));
+    return true;
+  }
+  if ((msg.type === "xremote" || msg.type === "xremote_ack") && fromX(sender)) {   // Retour physique : relais fermé
+    if (!sender.tab || sender.tab.active !== true) { respond({ ok: false }); return false; }   // onglet caché : jamais
+    xremote(msg).then(respond, () => respond({ ok: false }));
     return true;
   }
   if (msg.type === "probe" && fromX(sender)) {

@@ -57,6 +57,90 @@ def wait(pred, s=3.0):
     return pred()
 
 
+class NodeDriver:
+    """node + Playwright (bout en bout) piloté ligne à ligne. Lecture BORNÉE (thread + file : jamais un readline bloqué
+    sans fin) ; nettoyage TOUJOURS, succès ou échec : SIGTERM au groupe de processus de node (Playwright ferme alors son
+    Chromium), SIGKILL au besoin, puis tout processus dont la ligne de commande porte le profil UNIQUE du test (Chromium
+    lancé par Playwright vit dans son propre groupe) ; profil retiré."""
+
+    def __init__(self, tc, script, cfg):
+        import queue
+        self.profile = cfg["profile"]
+        self.q, self.err = queue.Queue(), []
+        self.p = subprocess.Popen([shutil.which("node"), script, os.environ["OPENTV_TEST_PLAYWRIGHT"], json.dumps(cfg)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  start_new_session=True)
+        tc.addCleanup(self.close)
+        threading.Thread(target=self._pump, args=(self.p.stdout, self.q.put), daemon=True).start()
+        threading.Thread(target=self._pump, args=(self.p.stderr, self.err.append), daemon=True).start()
+
+    @staticmethod
+    def _pump(stream, put):
+        for ln in stream:
+            put(ln)
+        put(None)
+
+    def stderr(self):
+        return "".join(x for x in self.err if x)[-3000:]
+
+    def line(self, prefix, timeout=60):
+        import queue
+        try:
+            ln = self.q.get(timeout=timeout)
+        except queue.Empty:
+            raise AssertionError("node muet %ds en attendant %r : %s" % (timeout, prefix, self.stderr()))
+        if ln is None or not ln.startswith(prefix):
+            raise AssertionError("attendu %r, reçu %r : %s" % (prefix, ln, self.stderr()))
+        return json.loads(ln[len(prefix):].strip() or "null")
+
+    def send(self, cmd):
+        self.p.stdin.write(cmd + "\n")
+        self.p.stdin.flush()
+
+    def finish(self, timeout=60):
+        self.send("END")
+        last = None
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            ln = self.q.get(timeout=max(0.1, end - time.monotonic()))
+            if ln is None:
+                break
+            last = ln
+        self.p.wait(timeout=max(1, end - time.monotonic()))
+        if self.p.returncode != 0:
+            raise AssertionError("node : sortie %s : %s" % (self.p.returncode, self.stderr()))
+        return json.loads(last)
+
+    def leftovers(self):
+        r = subprocess.run(["pgrep", "-f", self.profile], capture_output=True, text=True)
+        return [x for x in r.stdout.split() if x.strip()]
+
+    def close(self):
+        import signal
+        if self.p.poll() is None:
+            for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+                try:
+                    os.killpg(self.p.pid, sig)
+                except OSError:
+                    pass
+                try:
+                    self.p.wait(grace)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        for sig in ("-TERM", "-KILL"):
+            if not self.leftovers():
+                break
+            subprocess.run(["pkill", sig, "-f", self.profile], capture_output=True)
+            wait(lambda: not self.leftovers(), 5)
+        for f in (self.p.stdin, self.p.stdout, self.p.stderr):
+            try:
+                f.close()
+            except OSError:
+                pass
+        shutil.rmtree(self.profile, True)
+
+
 class FakeDevices:
     """Périphériques evdev simulés par des tubes (nom EVIOCGNAME simulé) pour le VRAI KeyWatcher."""
 
@@ -277,8 +361,9 @@ class TestHelper(unittest.TestCase):
         FakeWatcher.instances = []
         self.clock = Clock()
         self.events = []
+        # ancien contrat (OPENTV_X_BACK=0) : chaque appui -> demande de relance ; Retour court : test_x_return.py
         self.h = xescape.Helper(self.rdir, self.req, UID, watcher_factory=FakeWatcher, mono=self.clock,
-                                log=lambda e, **f: self.events.append((e, f)), boot_id=lambda: "b")
+                                log=lambda e, **f: self.events.append((e, f)), boot_id=lambda: "b", back=False)
 
     def request(self):
         p = os.path.join(self.req, xescape.REQUEST)
@@ -404,7 +489,8 @@ class TestHelperRealWatcher(unittest.TestCase):
     def test_exit_through_real_watcher_with_reconnect(self):
         run, req = tmp(self), tmp(self)
         devs = FakeDevices(self)
-        h = xescape.Helper(run, req, UID, watcher_factory=devs.factory, boot_id=lambda: "b", min_interval_s=0.0)
+        h = xescape.Helper(run, req, UID, watcher_factory=devs.factory, boot_id=lambda: "b", min_interval_s=0.0,
+                           back=False)   # ancien contrat (OPENTV_X_BACK=0)
         kbd = devs.add("USB Keyboard")
         hdmi = devs.add("vc4-hdmi-0")
         add_dev = devs.add
@@ -948,15 +1034,9 @@ class TestXEscapeEndToEnd(unittest.TestCase):
         tv = "http://127.0.0.1:%d/tv" % s.web.tv_port()
         cfg = {"chrome": full_chrome(), "ext": os.path.join(root, "opt/opentv/share/x-tv-extension"),
                "ext_id": xcontext.EXTENSION_ID, "tv": tv}
-        node = subprocess.Popen([NODE, os.path.join(PI4, "tests", "e2e_x_escape.js"),
-                                 os.environ["OPENTV_TEST_PLAYWRIGHT"], json.dumps(cfg)],
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: node.poll() is None and node.kill())
-
-        def line(prefix):
-            ln = node.stdout.readline()
-            self.assertTrue(ln.startswith(prefix), ln + node.stderr.read()[-3000:] if not ln else ln)
-            return json.loads(ln[len(prefix):].strip() or "null")
+        cfg["profile"] = tempfile.mkdtemp(prefix="otvxesc-prof", dir="/tmp")
+        node = NodeDriver(self, os.path.join(PI4, "tests", "e2e_x_escape.js"), cfg)
+        line = node.line
 
         marker = os.path.join(run_dir, xescape.MARKER)
         self.assertFalse(os.path.exists(marker))                 # /tv : jamais « X ouvert »
@@ -967,7 +1047,7 @@ class TestXEscapeEndToEnd(unittest.TestCase):
         devs = FakeDevices(self)
         kbd = devs.add("Apple Internal Keyboard / Trackpad")
         hdmi = devs.add("vc4-hdmi-0")
-        h = xescape.Helper(run_dir, req, UID, watcher_factory=devs.factory)
+        h = xescape.Helper(run_dir, req, UID, watcher_factory=devs.factory, back=False)   # ancien contrat (=0)
         stop = threading.Event()
         t = threading.Thread(target=h.run, args=(stop,), kwargs={"poll_s": 0.05}, daemon=True)
         t.start()
@@ -988,8 +1068,7 @@ class TestXEscapeEndToEnd(unittest.TestCase):
 
         def restart():
             restarts.append(1)
-            node.stdin.write("RESTART\n")
-            node.stdin.flush()
+            node.send("RESTART")
             return True
         r = xescape.run_action(req, run_dir, stamp, keys_uid=UID, service_uid=UID, restart=restart)
         self.assertEqual((r["action"], r["ok"]), ("restart", True))
@@ -1008,11 +1087,8 @@ class TestXEscapeEndToEnd(unittest.TestCase):
         r = xescape.run_action(req, run_dir, stamp, keys_uid=UID, service_uid=UID, restart=restart)
         self.assertEqual((r["action"], r["reason"]), ("skipped", "not_x"))
         self.assertEqual(len(restarts), 1)
-        node.stdin.write("END\n")
-        node.stdin.flush()
-        out, err = node.communicate(timeout=60)
-        self.assertEqual(node.returncode, 0, err[-3000:])
-        res = json.loads(out.strip().splitlines()[-1])
+        res = node.finish()
+        self.assertEqual(node.leftovers(), [])
         self.assertEqual(res["tile"], "X")
         self.assertTrue(res["opened"].startswith("https://x.com/home"), res)
         self.assertEqual(res["login_focus"], "login")             # « contrôles » : connexion réelle, jamais l'inscription

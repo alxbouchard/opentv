@@ -31,7 +31,21 @@ pas au Pi » de « elle n'atteint pas la page ». Seule KEY_EXIT produit une dem
 
 Fail-safe : tout doute (témoin illisible, lien, propriétaire, boot_id, demande invalide) = aucune action. Rien de
 saisi n'est lu, journalisé ni transmis ; aucun code de touche n'est journalisé.
+
+Retour COURT dans X (OPENTV_X_BACK=1, défaut ; 0 = ancien contrat : chaque appui relance le kiosque). Cause terrain :
+chaque appui KEY_EXIT relançait le kiosque, donc un Retour depuis un post ou une fenêtre quittait X. Désormais :
+- appui (value=1) : l'aide pose l'événement `remote` {op:"back", id aléatoire, t monotone, boot_id} (0644, son dossier)
+  et attend un accusé ACK_S ; opentv.service (RemoteRelay) le livre au plus DELIVER_S après l'appui à l'attente bornée
+  de l'extension (POST REMOTE_PATH, portes TV + Origin de l'extension) ; xremote.js décide (page précédente, fil,
+  focus sur Fermer d'une fenêtre, bandeau de confirmation au fil, ou OpenTV) et l'accuse (POST REMOTE_ACK_PATH ->
+  `/run/opentv/x-remote-ack`, propriétaire opentv) ; elle n'agit QUE si cet accusé est accepté (premier, par un document
+  qui l'a reçu, document visible et inchangé) ; un appui antérieur au document n'est jamais rejoué (accusé « stale »
+  par le service : page vivante, rien fait) ; aucun accusé à temps (page en erreur, extension ou service en panne) :
+  la relance bornée ci-dessus, inchangée (filet) ;
+- tenue ≥ HOLD_S (répétition ou relâché du MÊME appui, jamais déduite d'une minuterie) : op « exit » (OpenTV) ; témoin
+  toujours là après EXIT_GRACE_S (accusé « exit » compris) : relance du kiosque. Aucune touche injectée, aucun clic.
 """
+import collections
 import fcntl
 import json
 import os
@@ -43,9 +57,28 @@ import subprocess
 import threading
 import time
 
-from . import bootid, evkeys
+from . import bootid, evkeys, xcontext
 
 MARKER = "x-active"
+REMOTE = "remote"                       # événement de l'aide (REQUEST_DIR), lu par opentv.service
+REMOTE_ACK = "x-remote-ack"             # accusé d'opentv.service (son dossier d'exécution), lu par l'aide
+REMOTE_PATH = "/api/tv/x/remote"
+REMOTE_ACK_PATH = "/api/tv/x/remote/ack"
+REMOTE_OPS = frozenset(("back", "exit"))
+REMOTE_PAGE_RESULTS = frozenset(("back", "feed", "modal", "confirm", "exit", "busy"))   # décisions de la page
+REMOTE_RESULTS = REMOTE_PAGE_RESULTS | {"stale"}   # + « stale » : écrit par le service seul (appui antérieur à la page)
+REMOTE_ID_RE = re.compile(r"[0-9a-f]{16}")
+REMOTE_BODY_MAX = 256
+REMOTE_WAIT_S = 8.0                     # < échéance d'une connexion (bounded.DEADLINE_S), < 30 s (service MV3)
+REMOTE_POLL_S = 0.05
+REMOTE_WAITERS_MAX = 2                  # attentes simultanées (un seul onglet au kiosque) : jamais les 16 emplacements
+REMOTE_PAGES_MAX = 8                    # documents connus (jeton aléatoire par document) : naissance, livraisons
+BACK_MIN_INTERVAL_S = 0.3               # anti-rebond d'un appui court (deux appuis voulus restent possibles)
+HOLD_S = 1.0
+DELIVER_S = 1.5                         # âge max d'un événement livré à la page (< ACK_S : jamais page ET relance)
+ACK_S = 3.0
+EXIT_GRACE_S = 4.0
+CLOCK_SLACK_S = 0.05                    # même horloge monotone (aide/service) : tolérance de lecture seulement
 PRESENCE_PATH = "/api/tv/x/presence"
 REQUEST = "request"
 REQUEST_BODY = '{"op":"x_exit","v":1}\n'
@@ -216,6 +249,25 @@ class NavClassDecoder(ExitDecoder):
         return out
 
 
+class ReturnDecoder(NavClassDecoder):
+    """NavClassDecoder + TENUE de KEY_EXIT seulement : répétition (value=2) -> « exit_repeat », relâché (0) ->
+    « exit_up » (preuves que le MÊME appui dure). Flèches/OK : appuis seulement, comme NavClassDecoder."""
+
+    def feed(self, data):
+        out = []
+        for off in range(0, len(data) - evkeys.EVENT_SIZE + 1, evkeys.EVENT_SIZE):
+            _, _, typ, code, value = struct.unpack_from(evkeys.EVENT_FMT, data, off)
+            if typ != evkeys.EV_KEY:
+                continue
+            if code == KEY_EXIT and value in (0, 1, 2):
+                out.append(("exit_up", "exit", "exit_repeat")[value])
+            elif value == 1 and code in NAV_MOVE_CODES:
+                out.append("move")
+            elif value == 1 and code in NAV_OK_CODES:
+                out.append("ok")
+        return out
+
+
 def _eviocgname(length=256):
     return (2 << 30) | (length << 16) | (ord("E") << 8) | 0x06
 
@@ -257,19 +309,258 @@ def write_request(request_dir):
         os.close(dfd)
 
 
+# --------------------------------------------------------------------------------------------- Retour court (pont)
+def _doc_json(dfd, name, owner_uid):
+    data = _read_small(dfd, name, owner_uid)
+    try:
+        doc = json.loads(data.decode("utf-8")) if data is not None else None
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e12
+
+
+def write_remote(request_dir, op, rid, t, boot_id):
+    """(aide) Événement `remote` remplacé atomiquement (0644). -> True si posé."""
+    body = json.dumps({"v": 1, "op": op, "id": rid, "t": t, "boot_id": boot_id}, sort_keys=True)   # jamais arrondi
+    try:
+        dfd = os.open(request_dir, _DIR_FLAGS)
+    except OSError:
+        return False
+    try:
+        return _write_atomic(dfd, REMOTE, body.encode("utf-8"))
+    except OSError:
+        return False
+    finally:
+        os.close(dfd)
+
+
+def read_remote(request_dir, keys_uid, boot_id, now, ttl):
+    """(opentv.service) Événement valide (régulier, lien unique, propriétaire `keys_uid` — None jamais accepté —, champs
+    FERMÉS, même boot, âge monotone dans [0, ttl]) -> {"id", "op"} ; sinon None."""
+    if not isinstance(keys_uid, int) or not boot_id:
+        return None
+    try:
+        dfd = os.open(request_dir, _DIR_FLAGS)
+    except OSError:
+        return None
+    try:
+        doc = _doc_json(dfd, REMOTE, keys_uid)
+    finally:
+        os.close(dfd)
+    if not doc or set(doc) != {"v", "op", "id", "t", "boot_id"} or doc["v"] != 1 or doc["op"] not in REMOTE_OPS or \
+            not isinstance(doc["id"], str) or not REMOTE_ID_RE.fullmatch(doc["id"]) or doc["boot_id"] != boot_id or \
+            not _num(doc["t"]) or not -CLOCK_SLACK_S <= now - doc["t"] <= ttl:
+        return None
+    return {"id": doc["id"], "op": doc["op"], "t": float(doc["t"])}
+
+
+def write_ack(run_dir, rid, result, boot_id):
+    """(opentv.service) Accusé de la page (0644, son dossier d'exécution). -> True si posé."""
+    body = json.dumps({"v": 1, "id": rid, "result": result, "boot_id": boot_id}, sort_keys=True)
+    try:
+        dfd = os.open(run_dir, _DIR_FLAGS)
+    except OSError:
+        return False
+    try:
+        return _write_atomic(dfd, REMOTE_ACK, body.encode("utf-8"))
+    except OSError:
+        return False
+    finally:
+        os.close(dfd)
+
+
+def read_ack(run_dir, service_uid, boot_id):
+    """(aide) Accusé valide (propriétaire `service_uid`, champs fermés, même boot) -> {"id", "result"} ; sinon None.
+    Dossier lu comme le témoin (O_PATH : exécution seule suffit, jamais un listing)."""
+    try:
+        dfd = os.open(run_dir, _MARKER_DIR_FLAGS)
+    except OSError:
+        return None
+    try:
+        doc = _doc_json(dfd, REMOTE_ACK, service_uid) if stat.S_ISDIR(os.fstat(dfd).st_mode) else None
+    except OSError:
+        doc = None
+    finally:
+        os.close(dfd)
+    if not doc or set(doc) != {"v", "id", "result", "boot_id"} or doc["v"] != 1 or doc["boot_id"] != boot_id or \
+            doc["result"] not in REMOTE_RESULTS or not isinstance(doc["id"], str) or \
+            not REMOTE_ID_RE.fullmatch(doc["id"]):
+        return None
+    return {"id": doc["id"], "result": doc["result"]}
+
+
+class RemoteRelay:
+    """(opentv.service) Relais de l'événement de l'aide vers l'attente bornée de l'extension, puis de son accusé.
+    Chaque DOCUMENT x.com attend avec son jeton aléatoire `page` ; sa naissance = sa première attente (horloge monotone
+    du système, commune à l'aide). Un appui ANTÉRIEUR à un document ne lui est jamais livré (jamais rejoué d'une page à
+    l'autre) : s'il n'est pas accusé, le service l'accuse « stale » (page vivante : aucune relance, rien fait). Un
+    événement n'est accusé qu'UNE fois, et seulement par un document qui l'a reçu (jamais deux actions pour un appui).
+    Mémoire bornée ; jamais une action ni une touche ; aucun contenu de page reçu."""
+
+    def __init__(self, request_dir, run_dir, keys_uid, boot_id, mono=time.monotonic, sleep=time.sleep,
+                 wait_s=REMOTE_WAIT_S):
+        self.request_dir, self.run_dir, self.keys_uid, self.boot_id = request_dir, run_dir, keys_uid, boot_id
+        self.mono, self.sleep, self.wait_s = mono, sleep, wait_s
+        self.lock = threading.Lock()
+        self.acked = collections.deque(maxlen=16)
+        self.pages = collections.OrderedDict()       # jeton -> naissance (monotone)
+        self.delivered = collections.OrderedDict()   # id -> jetons des documents qui l'ont reçu
+        self.waiters = 0
+
+    def _event(self, ttl):
+        return read_remote(self.request_dir, self.keys_uid, self.boot_id, self.mono(), ttl)
+
+    def _born(self, page):
+        with self.lock:
+            if page not in self.pages:
+                self.pages[page] = self.mono()
+                while len(self.pages) > REMOTE_PAGES_MAX:
+                    self.pages.popitem(last=False)
+            self.pages.move_to_end(page)
+            return self.pages[page]
+
+    def _stale(self, rid):
+        with self.lock:
+            if rid in self.acked:
+                return
+            self.acked.append(rid)
+        write_ack(self.run_dir, rid, "stale", self.boot_id)
+
+    def wait(self, since, page):
+        with self.lock:
+            if self.waiters >= REMOTE_WAITERS_MAX:
+                return 429, {"ok": False, "error": "busy"}
+            self.waiters += 1
+        try:
+            born = self._born(page)
+            end = self.mono() + self.wait_s
+            while True:
+                e = self._event(DELIVER_S)
+                if e and e["id"] != since:
+                    with self.lock:
+                        done = e["id"] in self.acked
+                    if not done and e["t"] < born:   # appui d'AVANT ce document : jamais rejoué ici
+                        self._stale(e["id"])
+                    elif not done:
+                        with self.lock:
+                            self.delivered.setdefault(e["id"], set()).add(page)
+                            while len(self.delivered) > 16:
+                                self.delivered.popitem(last=False)
+                        return 200, {"ok": True, "id": e["id"], "op": e["op"]}
+                if self.mono() >= end:
+                    return 200, {"ok": True, "id": None, "op": None}
+                self.sleep(REMOTE_POLL_S)
+        finally:
+            with self.lock:
+                self.waiters -= 1
+
+    def ack(self, rid, result, page):
+        e = self._event(ACK_S)
+        if not e or e["id"] != rid or (e["op"] == "exit" and result != "exit"):
+            return 409, {"ok": False, "error": "stale"}
+        with self.lock:
+            if page not in self.delivered.get(rid, ()):
+                return 409, {"ok": False, "error": "not_delivered"}
+            if rid in self.acked:   # déjà décidé (autre document, rejeu) : cette page n'agit pas
+                return 409, {"ok": False, "error": "duplicate"}
+            self.acked.append(rid)
+        if not write_ack(self.run_dir, rid, result, self.boot_id):
+            return 503, {"ok": False, "error": "ack"}
+        return 200, {"ok": True}
+
+
+_RELAY_LOCK = threading.Lock()
+
+
+def _relay(app):
+    with _RELAY_LOCK:
+        r = getattr(app, "x_remote", None)
+        if r is None:
+            import pwd
+            try:
+                keys = pwd.getpwnam(app.cfg.player_keys_user).pw_uid
+            except KeyError:
+                keys = None   # compte de l'aide absent : aucun événement jamais accepté
+            r = app.x_remote = RemoteRelay(REQUEST_DIR, app.cfg.run_dir, keys, app.boot_id)
+        return r
+
+
+def _remote_body(handler, app, fields):
+    """Portes propres (après loopback, Host, UID kiosque, clé TV) -> (corps, None) ou (None, (code, réponse))."""
+    if not app.cfg.x_tv:
+        return None, (404, {"ok": False, "error": "not_found"})
+    if (handler.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+        return None, (415, {"ok": False, "error": "content_type"})
+    ref = handler.headers.get("Referer")
+    if handler.headers.get("Origin") != xcontext.EXTENSION_ORIGIN or \
+            not (ref is None or ref.startswith(xcontext.EXTENSION_ORIGIN + "/")):
+        return None, (403, {"ok": False, "error": "origin"})
+    raw = handler.read_body(REMOTE_BODY_MAX)
+    if raw is None:
+        return None, (413, {"ok": False, "error": "too_large"})
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        body = None
+    if not isinstance(body, dict) or set(body) != fields:
+        return None, (400, {"ok": False, "error": "bad_request"})
+    return body, None
+
+
+def _rid(v):
+    return isinstance(v, str) and bool(REMOTE_ID_RE.fullmatch(v))
+
+
+def handle_remote(handler, app):
+    """POST REMOTE_PATH {"since": id|null, "page": jeton} : attente bornée du prochain Retour non accusé, appuyé
+    pendant la vie de CE document."""
+    body, err = _remote_body(handler, app, {"since", "page"})
+    if body is None:
+        return err
+    if (body["since"] is not None and not _rid(body["since"])) or not _rid(body["page"]):
+        return 400, {"ok": False, "error": "bad_request"}
+    return _relay(app).wait(body["since"], body["page"])
+
+
+def handle_remote_ack(handler, app):
+    """POST REMOTE_ACK_PATH {"id", "result", "page"} : décision de la page, qui n'agit QUE sur un 200 (premier accusé
+    de cet appui, par un document qui l'a reçu) ; l'aide annule alors son filet."""
+    body, err = _remote_body(handler, app, {"id", "result", "page"})
+    if body is None:
+        return err
+    if not _rid(body["id"]) or not _rid(body["page"]) or body["result"] not in REMOTE_PAGE_RESULTS:
+        return 400, {"ok": False, "error": "bad_request"}
+    return _relay(app).ack(body["id"], body["result"], body["page"])
+
+
+TV_POSTS = {REMOTE_PATH: handle_remote, REMOTE_ACK_PATH: handle_remote_ack}
+
+
 class Helper:
-    """Arme la surveillance evdev (vc4-hdmi, KEY_EXIT seul) uniquement pendant que le témoin « X ouvert » est valide."""
+    """Arme la surveillance evdev (vc4-hdmi, KEY_EXIT seul) uniquement pendant que le témoin « X ouvert » est valide.
+    `back` (OPENTV_X_BACK) : appui court -> événement « back » pour la page, filet de relance sans accusé ; tenue ->
+    « exit ». Sinon (ancien contrat) : chaque appui -> demande de relance du kiosque."""
 
     def __init__(self, marker_dir, request_dir, service_uid, watcher_factory=_watcher, mono=time.monotonic,
-                 log=_noop, boot_id=_boot_id, min_interval_s=HELPER_MIN_INTERVAL_S):
+                 log=_noop, boot_id=_boot_id, min_interval_s=HELPER_MIN_INTERVAL_S, back=True, hold_s=HOLD_S,
+                 ack_s=ACK_S, exit_grace_s=EXIT_GRACE_S, rid=lambda: os.urandom(8).hex()):
         self.marker_dir, self.request_dir, self.service_uid = marker_dir, request_dir, service_uid
         self.factory, self.mono, self.log, self.boot_id = watcher_factory, mono, log, boot_id
         self.min_interval_s = min_interval_s
+        self.back, self.hold_s, self.ack_s, self.exit_grace_s, self.rid = back, hold_s, ack_s, exit_grace_s, rid
         self.lock = threading.Lock()
         self.watcher = None
         self.last = None
         self.nav = {"move": 0, "ok": 0}      # appuis par classe depuis l'armement : MÉMOIRE seulement, jamais journalisés
         self.nav_at = None                   # horloge du dernier armement/appui/désarmement (TTL de la vue) ; None = rien
+        self.down_at = None                  # appui KEY_EXIT en cours (horloge) ; None = relâché/inconnu
+        self.held = False                    # cet appui a déjà produit « exit »
+        self.last_back = None
+        self.pending = None                  # {"id", "op", "deadline"} : événement dont l'issue est attendue
 
     def nav_view(self):
         """Vue opérateur (NavServer, root) : compteurs de classe depuis l'armement, présents tant que l'aide est armée
@@ -292,13 +583,56 @@ class Helper:
         with self.lock:
             if on and self.watcher is None:
                 self.nav, self.nav_at = {"move": 0, "ok": 0}, self.mono()
-                self.watcher = self.factory(self._on_key, decoder_factory=NavClassDecoder).start()
+                dec = ReturnDecoder if self.back else NavClassDecoder
+                self.watcher = self.factory(self._on_key, decoder_factory=dec).start()
                 self.log("x_escape_armed")
             elif not on and self.watcher is not None:
                 w, self.watcher, self.nav_at = self.watcher, None, self.mono()
+            if not on:   # /tv : plus rien n'est attendu
+                self.pending, self.down_at = None, None
         if w is not None:   # /tv rechargée : périphériques refermés par le thread de surveillance
             w.stop()
             self.log("x_escape_disarmed")
+        if on:
+            self._check_pending()
+
+    def _check_pending(self):
+        """Accusé de la page ou échéance : « back » accusé -> fini (accusé « exit » : attendre /tv) ; échéance sans
+        accusé, ou X toujours ouvert après « exit » : relance bornée (filet inchangé)."""
+        with self.lock:
+            p = self.pending
+        if p is None:
+            return
+        ack = read_ack(self.marker_dir, self.service_uid, self.boot_id()) if p["op"] == "back" else None
+        now = self.mono()
+        with self.lock:
+            if self.pending is not p:
+                return
+            if ack is not None and ack["id"] == p["id"]:
+                self.pending = None if ack["result"] != "exit" else \
+                    {"id": p["id"], "op": "exit", "deadline": now + self.exit_grace_s}
+                return
+            if now < p["deadline"]:
+                return
+            self.pending = None
+        self.log("x_escape_fallback", reason="unacked" if p["op"] == "back" else "still_x")
+        self._request_restart()
+
+    def _send(self, op, now):
+        """Pose l'événement `op` ; échec d'écriture : relance tout de suite (jamais un Retour sans effet)."""
+        rid = self.rid()
+        if not write_remote(self.request_dir, op, rid, now, self.boot_id()):
+            self.log("x_escape_remote_failed")
+            self._request_restart()
+            return
+        with self.lock:
+            p = self.pending
+            if p is not None and p["op"] == "exit" and op == "back":   # sortie déjà demandée : son filet reste
+                return
+            keep = p is not None and op == "back"   # rafale : jamais d'échéance repoussée
+            limit = self.ack_s if op == "back" else self.exit_grace_s
+            self.pending = {"id": rid, "op": op, "deadline": min(p["deadline"], now + limit) if keep else now + limit}
+        self.log("x_escape_" + op)
 
     def _on_key(self, why):
         if why in ("move", "ok"):   # canari : compteur de classe seulement, jamais une action ni une demande
@@ -306,10 +640,33 @@ class Helper:
                 if self.watcher is not None:
                     self.nav[why], self.nav_at = min(self.nav[why] + 1, NAV_COUNT_MAX), self.mono()
             return
-        if why != "exit":
+        if why not in ("exit", "exit_repeat", "exit_up"):
             return
         if not self.active():   # /tv rechargée entre-temps : jamais de demande
             return
+        if not self.back:
+            if why == "exit":
+                self._request_restart()
+            return
+        now = self.mono()
+        with self.lock:
+            if why == "exit":
+                self.down_at, self.held = now, False
+                bounce = self.last_back is not None and 0 <= now - self.last_back < BACK_MIN_INTERVAL_S
+                if not bounce:
+                    self.last_back = now
+                op = None if bounce else "back"
+            else:   # preuve que le MÊME appui dure (répétition ou relâché), jamais une minuterie
+                long = self.down_at is not None and not self.held and now - self.down_at >= self.hold_s
+                if long:
+                    self.held = True
+                if why == "exit_up":
+                    self.down_at = None
+                op = "exit" if long else None
+        if op:
+            self._send(op, now)
+
+    def _request_restart(self):
         with self.lock:
             now = self.mono()
             if self.last is not None and now - self.last < self.min_interval_s:

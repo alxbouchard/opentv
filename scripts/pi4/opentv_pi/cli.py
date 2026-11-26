@@ -487,7 +487,7 @@ def cmd_x_escape_helper(a):
     stop = threading.Event()
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
-    h = xescape.Helper(cfg.run_dir, xescape.REQUEST_DIR, uid if uid is not None else -1, log=log)
+    h = xescape.Helper(cfg.run_dir, xescape.REQUEST_DIR, uid if uid is not None else -1, log=log, back=cfg.x_back)
     log("x_escape_ready")
     try:   # compteurs canari en mémoire, lecture root seule ; une panne ici n'empêche jamais KEY_EXIT
         nav = xescape.NavServer(xescape.REQUEST_DIR, h.nav_view).start()

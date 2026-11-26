@@ -246,7 +246,7 @@ def clear_presence(app):
 
 # routes POST X de web.TVHandler (après loopback, Host, UID kiosque, clé TV) : chacune porte ses propres contrôles
 POSTS = dict({xcontext.SHARE_PATH: xcontext.handle_share, PROBE_PATH: handle_probe,
-              xescape.PRESENCE_PATH: handle_presence}, **xentry.TV_POSTS)   # + identifiant X chiffré (xentry)
+              xescape.PRESENCE_PATH: handle_presence}, **xentry.TV_POSTS, **xescape.TV_POSTS)   # + xentry, Retour
 
 
 def guard_operator(handler, app):

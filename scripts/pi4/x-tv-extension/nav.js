@@ -5,8 +5,8 @@
  * (une page de connexion blanche ou lente ramène quand même à OpenTV). Touches réelles du kiosque (même table que
  * ui/keys.js) : Échap, BrowserBack/GoBack, Close/Exit (Exit CEC -> XF86Close), Retour arrière hors champ de saisie,
  * et Alt+← (raccourci « page précédente » de Chromium, intercepté pour suivre le même contrat).
- * NB terrain : la touche Retour Samsung (KEY_EXIT) n'atteint JAMAIS la page (Chromium/Wayland) ; sa sortie vers /tv est
- * assurée au niveau de l'appareil par opentv-x-escape (témoin « X ouvert » posé par /tv), jamais par ce script.
+ * NB terrain : la touche Retour Samsung (KEY_EXIT) n'atteint JAMAIS la page (Chromium/Wayland) : relayée par
+ * opentv-x-escape (témoin « X ouvert » posé par /tv) puis traitée par xremote.js, jamais par ce script.
  *  Accueil  (BrowserHome/GoHome partout ; Home/Début hors champ de saisie) : retour à OpenTV /tv.
  *  Retour   racine (accueil, explorer…), connexion, vérification de compte : retour DIRECT à OpenTV /tv, même depuis
  *           un champ de saisie (Retour arrière y efface toujours un caractère) ; autre page (post, fil de réponses,

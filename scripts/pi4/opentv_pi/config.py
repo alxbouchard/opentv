@@ -65,6 +65,9 @@ DEFAULTS = {
     # X TV — saisie de l'IDENTIFIANT X depuis le téléphone appairé (0.7.10, xentry) : 0 par défaut (aucune route,
     # aucune UI, aucune séance) ; 1 = canari explicite seulement
     "OPENTV_X_PHONE_ENTRY": "0",
+    # X TV — Retour Samsung COURT dans X (xescape/xremote.js) : 1 = page précédente/fil, tenue = OpenTV, filet de
+    # relance sans accusé ; 0 = ancien contrat (chaque Retour relance le kiosque vers /tv), lu par l'aide au démarrage
+    "OPENTV_X_BACK": "1",
     # Réglages → « Éteindre la boîte » (0.7.23, poweroff.py) : arrêt propre confirmé à la TV (télécommande ou pavé du
     # téléphone appairé), exécuté par systemd (opentv-poweroff.service, OnSuccess=poweroff.target). 0 = entrée absente,
     # routes refusées, action root refusée (retour arrière sans désinstaller)
@@ -196,6 +199,7 @@ class Config:
         self.remote_mdns = _bool(e["OPENTV_REMOTE_MDNS"], "OPENTV_REMOTE_MDNS")
         self.x_tv = _bool(e["OPENTV_X_TV"], "OPENTV_X_TV")
         self.x_phone_entry = _bool(e["OPENTV_X_PHONE_ENTRY"], "OPENTV_X_PHONE_ENTRY")
+        self.x_back = _bool(e["OPENTV_X_BACK"], "OPENTV_X_BACK")
         self.poweroff = _bool(e["OPENTV_POWEROFF"], "OPENTV_POWEROFF")
         # demande d'arrêt : tmpfs SEULEMENT (/run/opentv-poweroff, tmpfiles root:opentv 0730 ; jamais créé par le
         # service) ; témoin de désinstallation lu par l'action root (même parent que OPENTV_RUN_DIR)

@@ -61,6 +61,6 @@
         list.filter((el) => el !== button).slice(0, max - 1).concat(button) : list,
       hint: () => panel && !panel.hidden ?
         "↑ ↓ choisir (↑ depuis la page : Recharger X) · OK valider · Retour : OpenTV" :
-        "↑ ↓ contrôles de X · OK valider · Retour : OpenTV" });
+        "↑ ↓ contrôles de X · OK valider · Retour : revenir" });
   } });
 })();

@@ -1,5 +1,8 @@
 # OpenTV Raspberry Pi 4 — prototype (« Pi neuve → HDMI → QR → config → OpenTV → agent »)
 
+**X TV 0.7.24 — télécommande Samsung.** Depuis un post, **Retour** revient dans X. Sur le fil chargé, appuie deux fois sur Retour en moins de trois secondes pour quitter vers OpenTV. Si une fenêtre propose **Fermer**, Retour y place le focus et **OK** la ferme.
+**→** sélectionne J’aime ou Enregistrer sur le post choisi ; seul **OK** active le bouton. Si X retire la sélection, choisis de nouveau avec une flèche. L’état affiché dans X ne confirme pas la sauvegarde sur le compte.
+
 **X TV 0.7.22 — fil vide et publications recyclées** : [récupération à la télécommande, vérification du post avant OK et partage, tests et gate terrain](../../docs/opentv-x-empty-feed.md).
 Corrige le mode D-pad avant le premier article ; ne prétend pas résoudre la cause distante du spinner.
 

@@ -13,7 +13,7 @@
    rouge) ne sont JAMAIS lancées : preload seulement, aucun autoplay.
    Instrumentation de la page : chaque clic sur un bouton d'action (fiable ou non) est journalisé (__acts) ; X simulé
    bascule l'état comme le vrai (like <-> unlike, bookmark <-> removeBookmark).
-   argv[2] = module playwright ; argv[3] = JSON {chrome, ext, ext_id, mode: "geom"|"full", label, shots, video_dir}.
+   argv[2] = module playwright ; argv[3] = JSON {chrome, ext, ext_id, mode: "geom"|"full"|"kinds", label, shots, video_dir}.
    Sortie : une ligne JSON. */
 "use strict";
 const fs = require("fs");
@@ -152,6 +152,7 @@ const SCRIPT = `<script>(function(){window.__acts=[];window.__focus=0;
 window.__kf=[];window.addEventListener("keydown",function(e){var x=document.activeElement;window.__kf.push(e.key+":"+(x&&x.getAttribute&&x.getAttribute("data-otv-btn")||(x?x.tagName:"null")));},true);
 var IDS=["like","unlike","bookmark","removeBookmark","reply","retweet"];var NEXT={like:"unlike",unlike:"like",bookmark:"removeBookmark",removeBookmark:"bookmark"};
 window.addEventListener('keydown',function(e){if(e.key==='Enter' && window.__recycleAtOK){window.__recycleAtOK=false;window.__reuse();}},true);
+window.addEventListener('keydown',function(e){if(e.key==='Enter' && window.__atOK){var f=window.__atOK;window.__atOK=null;f();}},true);
 document.addEventListener("focusin",function(e){if(e.target.matches&&e.target.matches("[data-otv-btn]")){window.__focus++;}},true);
 document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-testid]");if(!b){return;}
 var t=b.getAttribute("data-testid");if(IDS.indexOf(t)<0){return;}var art=b.closest("article");
@@ -166,9 +167,62 @@ var ms=new MediaSource();v.src=URL.createObjectURL(ms);ms.addEventListener("sour
 fetch(v.getAttribute("data-mse")).then(function(r){return r.arrayBuffer();}).then(function(buf){sb.addEventListener("updateend",function(){
 try{ms.endOfStream();}catch(e){}});sb.appendBuffer(buf);}).catch(function(){v.setAttribute("data-mse-err","fetch");});});});
 })();</script>`;
-function feed(cap) {
+// « kinds » (audit J'aime / Enregistrer) : variantes LOCALES bénignes du DOM, jamais le compte réel.
+// k1..k4 : J'aime + Enregistrer à plat (X retire ou mue le bouton choisi) ; k5 : X REMPLACE le bouton au changement
+// d'état (bascule du même genre) ; k6 : J'aime seul dans un [role=group] IMBRIQUÉ, Enregistrer frère dans le groupe
+// externe, post cité (ses boutons) dans ce groupe et un Enregistrer propre MASQUÉ ; k7 : rangée SCINDÉE (J'aime et
+// Enregistrer dans deux groupes sans groupe commun, nœud remplacé au changement d'état) ; k8 : scindée + post cité
+// (bouton masqué par x.css et lien VISIBLE marqué Enregistrer) ; k9..k12 : scindées refusées (deux J'aime, rôle
+// imité, bouton d'envoi de formulaire, trois éléments).
+const KBTN = (id, t, n) => `<div><button data-testid="${t}" type="button" aria-label="${t}" data-otv-btn="${id}-${t}">` +
+  `${ICON}${n === undefined ? "" : `<span>${n}</span>`}</button></div>`;
+const KQUOTE = `<div class="quote" role="link" tabindex="0"><article data-testid="tweet" data-otv-id="q6" tabindex="-1">` +
+  `<div class="cnt"><div data-testid="User-Name" class="row"><span>Cité</span>&nbsp;<a href="/cite6"><span>@cite6</span>` +
+  `</a>&nbsp;<a href="/cite6/status/60"><time datetime="2026-11-04T10:00:00Z">1 j</time></a></div>` +
+  `<div data-testid="tweetText" lang="fr">Post cité dans la rangée.</div><div role="group" class="bar" id="bar-q6">` +
+  `${KBTN("q6", "like", 1)}${KBTN("q6", "bookmark")}</div></div></article></div>`;
+const KPOSTS = [
+  post("k1", { name: "K1", handle: "kone", n: 101, text: "J'aime retiré, Enregistrer reste (après refresh).", bar: ["like", "bookmark"] }),
+  post("k2", { name: "K2", handle: "ktwo", n: 102, text: "J'aime retiré juste avant OK.", bar: ["like", "bookmark"] }),
+  post("k3", { name: "K3", handle: "kthree", n: 103, text: "J'aime muté sur place avant OK.", bar: ["like", "bookmark"] }),
+  post("k4", { name: "K4", handle: "kfour", n: 104, text: "J'aime muté entre OK et le clic natif.", bar: ["like", "bookmark"] }),
+  post("k5", { name: "K5", handle: "kfive", n: 105, replace: true, text: "Bascule du même genre (nœud remplacé).",
+               bar: ["like", "bookmark"] }),
+  post("k6", { name: "K6", handle: "ksix", n: 106, text: "J'aime seul dans un groupe imbriqué.",
+               extra: `<div role="group" class="bar" id="bar-k6"><div role="group" aria-label="J'aime" id="inner-k6">` +
+               `${KBTN("k6", "like", 5)}</div>${KQUOTE}<div class="row">${KBTN("k6", "bookmark")}<div><button type="button" ` +
+               `aria-label="Partager le post" data-otv-btn="k6-share">${ICON}</button></div></div></div>` +
+               `<div role="group" hidden id="hid-k6"><button data-testid="bookmark" type="button" ` +
+               `data-otv-btn="k6-hidden">${ICON}</button></div>` }),
+  post("k7", { name: "K7", handle: "kseven", n: 107, replace: true, text: "Rangée scindée.",
+               extra: `<div role="group" class="bar" id="ga-k7">${KBTN("k7", "like", 2)}</div>` +
+               `<div role="group" class="bar" id="gb-k7">${KBTN("k7", "bookmark")}</div>` }),
+  post("k8", { name: "K8", handle: "keight", n: 108, text: "Rangée scindée avec post cité.",
+               extra: `<div role="group" class="bar" id="ga-k8">${KBTN("k8", "like", 3)}</div>` +
+               `<div role="group" class="bar" id="gb-k8">${KBTN("k8", "bookmark")}<div class="quote" role="link" ` +
+               `tabindex="0"><article data-testid="tweet" data-otv-id="q8" tabindex="-1"><div class="cnt"><div ` +
+               `data-testid="User-Name" class="row"><span>Cité</span>&nbsp;<a href="/cite8/status/80"><time ` +
+               `datetime="2026-11-04T10:00:00Z">1 j</time></a></div><div data-testid="tweetText">Cité.</div>` +
+               `<div role="group" class="bar">${KBTN("q8", "like", 1)}<a href="#q8" data-testid="bookmark" ` +
+               `data-otv-btn="q8-alink">Enregistrer</a></div></div></article></div></div>` }),
+  post("k9", { name: "K9", handle: "knine", n: 109, text: "Scindée : deux J'aime.",
+               extra: `<div role="group" class="bar">${KBTN("k9", "like", 1)}</div><div role="group" class="bar">` +
+               `<div><button data-testid="unlike" type="button" data-otv-btn="k9-like2">${ICON}</button></div></div>` }),
+  post("k10", { name: "K10", handle: "kten", n: 110, text: "Scindée : rôle imité.",
+               extra: `<div role="group" class="bar"><div role="button" tabindex="0" data-testid="like" ` +
+               `data-otv-btn="k10-like">${ICON}</div></div><div role="group" class="bar">${KBTN("k10", "bookmark")}</div>` }),
+  post("k11", { name: "K11", handle: "keleven", n: 111, text: "Scindée : bouton d'envoi de formulaire.",
+               extra: `<form action="/kinds" onsubmit="return false"><div role="group" class="bar"><div><button ` +
+               `data-testid="like" type="submit" data-otv-btn="k11-like">${ICON}</button></div></div></form>` +
+               `<div role="group" class="bar">${KBTN("k11", "bookmark")}</div>` }),
+  post("k12", { name: "K12", handle: "ktwelve", n: 112, text: "Scindée : trois éléments.",
+               extra: `<div role="group" class="bar">${KBTN("k12", "like", 1)}</div><div role="group" class="bar">` +
+               `${KBTN("k12", "bookmark")}</div><div role="group" class="bar"><div><button data-testid="like" ` +
+               `type="button" data-otv-btn="k12-like2">${ICON}</button></div></div>` })
+].join("");
+function feed(cap, body) {
   const tl = `<div class="sticky"><span>Pour vous</span><span>Abonnements</span></div><div${cap ? ' class="cap"' : ""}>` +
-    `<section role="region"><div aria-label="Fil d'actualités"><div>${POSTS}</div></div></section></div>`;
+    `<section role="region"><div aria-label="Fil d'actualités"><div>${body || POSTS}</div></div></section></div>`;
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Accueil / X</title>${STYLE}</head><body>` +
     `<div id="react-root"><div id="app"><div class="row" style="width:100%"><header role="banner"><div>Navigation</div>` +
     `</header><main role="main"><div class="w990"><div class="row sb"><div data-testid="primaryColumn">${tl}</div>` +
@@ -209,7 +263,8 @@ const LOGIN = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title
       const u = new URL(route.request().url());
       const m = /\/status\/(\d+)$/.exec(u.pathname);
       const body = u.pathname.indexOf("/i/flow/login") === 0 ? LOGIN : m ? STATUS(m[1]) :
-        u.pathname === "/settings/dialog" ? feed(true).replace("</body>", DIALOG + "</body>") : feed(!u.searchParams.has("plain"));
+        u.pathname === "/settings/dialog" ? feed(true).replace("</body>", DIALOG + "</body>") :
+        u.pathname === "/kinds" ? feed(false, KPOSTS) : feed(!u.searchParams.has("plain"));
       return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: body });
     });
     const page = ctx.pages()[0] || await ctx.newPage();
@@ -218,6 +273,99 @@ const LOGIN = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title
     const waitVideos = () => page.waitForFunction(() => Array.from(document.querySelectorAll("video"))
       .every((v) => v.readyState >= 2 || v.getAttribute("data-mse-err") || v.error), null, { timeout: 15000 }).catch(() => null);
 
+    // ---- « kinds » : genre de l'action choisie (J'aime / Enregistrer) et rangée imbriquée. Touches réelles seulement ;
+    // les mutations du DOM imitent X (retrait, mutation sur place, remplacement) ; chaque OK compté par __acts.
+    if (cfg.mode === "kinds") {
+      const KURL = "https://x.com/kinds";
+      await page.goto(KURL); await waitFeed(); await sleep(400);
+      // mutant « OK périmé » : le post peut s'ouvrir pendant la lecture -> relire une fois la page chargée (bornée)
+      const ks = async () => {
+        for (let i = 0; ; i++) {
+          try { return await kread(); } catch (e) {
+            if (i >= 3) { throw e; }
+            await page.waitForLoadState("load"); await sleep(300);
+          }
+        }
+      };
+      const kread = () => page.evaluate(() => {
+        const ae = document.activeElement, f = document.querySelector("article.otvx-focus");
+        const act = document.querySelector("[data-otvx-act]"), t = document.querySelector(".otvx-toast");
+        return { post: f ? f.getAttribute("data-otv-id") : null, act: act ? act.getAttribute("data-otv-btn") : null,
+                 act_testid: act ? act.getAttribute("data-testid") : null, act_is_active: !!act && act === ae,
+                 active: ae && ae.getAttribute("data-otv-btn") || (ae && ae.tagName), acting: !!document.querySelector("[data-otvx-acting]"),
+                 toast: t && !t.hidden ? t.textContent : "", acts: window.__acts.slice(), url: location.pathname };
+      });
+      const kk = async (k, ms) => { await page.keyboard.press(k); await sleep(ms || 150); return ks(); };
+      const kclear = () => page.evaluate(() => { const t = document.querySelector(".otvx-toast"); if (t) { t.hidden = true; t.textContent = ""; } });
+      const back = async () => { if ((await ks()).url !== "/kinds") { await page.goto(KURL); await waitFeed(); await sleep(400); } };
+      const goPost = async (id) => {
+        await back();
+        for (let i = 0; i < 12 && (await ks()).post !== id; i++) { await page.keyboard.press("ArrowDown"); await sleep(150); }
+        await sleep(800);   // garde de ← et refresh écoulés
+        return ks();
+      };
+      const mine = (st, id) => st.acts.filter((a) => a.post === id);
+      const k = {};
+      // A. J'aime choisi puis RETIRÉ par X, Enregistrer reste au même rang ; refresh passé ; puis OK, OK
+      await goPost("k1"); k.k1_sel = await kk("ArrowRight"); await kclear();
+      await page.evaluate(() => document.querySelector('[data-otv-btn="k1-like"]').parentElement.remove());
+      await sleep(600);
+      k.k1_refresh = await ks();
+      k.k1_ok1 = await kk("Enter", 300); k.k1_ok2 = await kk("Enter", 300);
+      k.k1_acts = mine(k.k1_ok2, "k1");
+      // B. même retrait, à la capture de l'OK (avant x.js, avant tout refresh) ; puis OK
+      await goPost("k2"); k.k2_sel = await kk("ArrowRight"); await kclear();
+      await page.evaluate(() => { window.__atOK = () => document.querySelector('[data-otv-btn="k2-like"]').parentElement.remove(); });
+      k.k2_ok1 = await kk("Enter", 60); k.k2_ok2 = await kk("Enter", 300);
+      k.k2_acts = mine(k.k2_ok2, "k2");
+      // C. J'aime MUTÉ SUR PLACE en Enregistrer à la capture de l'OK (même nœud, même post) ; puis OK
+      await goPost("k3"); k.k3_sel = await kk("ArrowRight"); await kclear();
+      await page.evaluate(() => { window.__atOK = () => document.querySelector('[data-otv-btn="k3-like"]').setAttribute("data-testid", "bookmark"); });
+      k.k3_ok1 = await kk("Enter", 300); k.k3_ok2 = await kk("Enter", 300);
+      k.k3_acts = mine(k.k3_ok2, "k3");
+      // D. mutation APRÈS le keydown de x.js, avant le clic natif (gestionnaire du bouton) ; refresh ; puis OK
+      await goPost("k4"); k.k4_sel = await kk("ArrowRight"); await kclear();
+      await page.evaluate(() => { const b = document.querySelector('[data-otv-btn="k4-like"]');
+        b.onkeydown = (e) => { if (e.key === "Enter") { b.onkeydown = null; b.setAttribute("data-testid", "bookmark"); } }; });
+      k.k4_ok1 = await kk("Enter", 60);
+      k.k4_ok1_acts = mine(k.k4_ok1, "k4");
+      await sleep(600);
+      k.k4_refresh = await ks();
+      k.k4_ok2 = await kk("Enter", 300);
+      k.k4_acts = mine(k.k4_ok2, "k4");
+      // E. bascule du MÊME genre vérifiée : X remplace J'aime par Aimé au OK ; focus remis à Aimé ; OK le retire
+      await goPost("k5"); k.k5_sel = await kk("ArrowRight");
+      k.k5_ok1 = await kk("Enter", 700); k.k5_ok2 = await kk("Enter", 700);
+      k.k5_acts = mine(k.k5_ok2, "k5");
+      // F. J'aime seul dans un groupe imbriqué : → atteint Enregistrer (jamais le post cité ni l'Enregistrer masqué)
+      await goPost("k6");
+      k.k6_seq = [];
+      for (let i = 0; i < 4; i++) { k.k6_seq.push((await kk("ArrowRight")).act); }
+      k.k6_ok = await kk("Enter", 300);   // 4e → : Enregistrer de k6
+      k.k6_acts = k.k6_ok.acts.filter((a) => a.post === "k6" || a.post === "q6");
+      // G. rangée scindée (aucun groupe commun) : → atteint les DEUX vrais boutons ; X remplace J'aime par Aimé au OK :
+      // focus remis au bouton du même genre (repli strict), OK le retire
+      await goPost("k7"); await kclear();
+      k.k7_seq = [];
+      for (let i = 0; i < 3; i++) { k.k7_seq.push((await kk("ArrowRight")).act); }
+      k.k7_ok1 = await kk("Enter", 700); k.k7_ok2 = await kk("Enter", 700);
+      k.k7_acts = mine(k.k7_ok2, "k7");
+      // H. scindée + post cité (lien visible marqué Enregistrer) : seulement les boutons propres
+      await goPost("k8"); await kclear();
+      k.k8_seq = [];
+      for (let i = 0; i < 3; i++) { k.k8_seq.push((await kk("ArrowRight")).act); }
+      k.k8_acts = (await ks()).acts.filter((a) => a.post === "k8" || a.post === "q8");
+      // I. scindées refusées : → ne focalise rien (message), aucune activation (OK sur le post ouvrirait son
+      // permalien, comportement normal du mode post : non pressé ici)
+      for (const id of ["k9", "k10", "k11", "k12"]) {
+        await goPost(id); await kclear();
+        k[id] = await kk("ArrowRight", 200);
+        k[id + "_acts"] = mine(k[id], id);
+      }
+      out.k = k;
+      process.stdout.write(JSON.stringify(out) + "\n");
+      return;
+    }
     // ---- géométrie (avant/après) : colonne, post, ligne de texte, médias, commandes vidéo, actions, aide
     const geom = () => page.evaluate(() => {
       const R = (e) => { if (!e) { return null; } const r = e.getBoundingClientRect();

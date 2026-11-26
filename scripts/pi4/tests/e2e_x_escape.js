@@ -36,7 +36,7 @@ const next = () => new Promise((r) => { if (queue.length) { r(queue.shift()); } 
 const say = (s) => process.stdout.write(s + "\n");
 
 (async () => {
-  const prof = fs.mkdtempSync(path.join(os.tmpdir(), "otvxesc"));
+  const prof = cfg.profile || fs.mkdtempSync(path.join(os.tmpdir(), "otvxesc"));   // profil unique : nettoyage du test
   const ctx = await pw.chromium.launchPersistentContext(prof, {
     executablePath: cfg.chrome, headless: true, viewport: { width: 1920, height: 1080 },
     ignoreDefaultArgs: ["--disable-extensions"],

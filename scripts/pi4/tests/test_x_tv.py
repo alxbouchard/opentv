@@ -34,7 +34,8 @@ from tests.test_service import make_app, Servers, find_chromium
 from opentv_pi import VERSION, agentport, agents, config, mcp, musebridge, tools, web, xcontext, xprobe
 
 EXT = os.path.join(PI4, "x-tv-extension")
-EXT_FILES = ("manifest.json", "background.js", "empty.js", "nav.js", "nav.css", "x.js", "x.css", "tvkey.js", "qrcode.js", "xentry.js")
+EXT_FILES = ("manifest.json", "background.js", "empty.js", "nav.js", "nav.css", "x.js", "x.css", "tvkey.js", "qrcode.js", "xentry.js",
+             "xremote.js")
 EXT_DST = "/opt/opentv/share/x-tv-extension"
 INSTALL = os.path.join(PI4, "install.sh")
 UNINSTALL = os.path.join(PI4, "uninstall.sh")
@@ -507,7 +508,7 @@ class TestXExtensionStatic(unittest.TestCase):
             self.assertNotIn(k, m)
         self.assertEqual(m["background"], {"service_worker": "background.js"})
         cs = m["content_scripts"]
-        self.assertEqual(len(cs), 4)
+        self.assertEqual(len(cs), 5)   # + xremote.js : Retour physique Samsung (test_x_return)
         nv = [c for c in cs if "nav.js" in c["js"]][0]                  # Retour/Accueil : autonome, dès le début
         self.assertEqual(sorted(nv["matches"]), ["https://twitter.com/*", "https://x.com/*"])
         self.assertEqual((nv["js"], nv["run_at"], nv.get("all_frames", False)), (["empty.js", "nav.js"], "document_start", False))
@@ -561,6 +562,8 @@ class TestXExtensionStatic(unittest.TestCase):
         # saisie de l'identifiant par téléphone (clé publique / chiffré de taille fixe seulement, test_x_entry_web)
         self.assertEqual(re.findall(r"fetch\(([^,]*),", bg), ["`http://127.0.0.1:${tv.port}${SHARE_PATH}`",
                                                                "`http://127.0.0.1:${tv.port}${PROBE_PATH}`",
+                                                               # Retour physique : attente/accusé fermés (test_x_return)
+                                                               '`http://127.0.0.1:${tv.port}${XREMOTE_PATH}${ack ? "/ack" : ""}`',
                                                                "`http://127.0.0.1:${tv.port}${XENTRY_PATH}${msg.op}`"])
         self.assertNotRegex(bg, r"https?://(?!127\.0\.0\.1)[a-z]")          # jamais d'autre hôte contacté
 
@@ -951,7 +954,7 @@ class TestKioskAndPolicy(unittest.TestCase):
         self.assertIn("#OPENTV_X_TV=1", read(os.path.join(PI4, "opentv-pi.env.example")))
 
     def test_version_and_docs(self):
-        self.assertEqual(VERSION, "0.7.23")
+        self.assertEqual(VERSION, "0.7.24")
         readme = read(os.path.join(PI4, "README.md"))
         for need in ("X TV Mode", "OPENTV_X_TV=0", "x_context", "non fiable", "connecte-toi", xcontext.EXTENSION_ID):
             self.assertTrue(need in readme, "README sans « %s »" % need)
@@ -1153,7 +1156,8 @@ class TestXPasskeyPathAudit(unittest.TestCase):
                                   read(os.path.join(PI4, "opentv_pi", "xescape.py")) +
                                   read(os.path.join(PI4, "opentv_pi", "xprobe.py"))))
         # aucune route de saisie/relais ; la sonde canari n'accepte que des champs fermés (test_x_probe)
-        self.assertEqual(x_routes, {"/api/tv/x/context", "/api/tv/x/presence", "/api/tv/x/probe"})
+        # + Retour physique : id aléatoire + décision fermée seulement, jamais un texte (test_x_return)
+        self.assertEqual(x_routes, {"/api/tv/x/context", "/api/tv/x/presence", "/api/tv/x/probe", "/api/tv/x/remote"})
         for f in ("nav.js", "x.js", "background.js"):
             src = code_only(read(os.path.join(EXT, f))).lower()
             # seul usage permis : type de champ d'une ligne (↑ ↓ quittent aussi un champ mot de passe ; valeur jamais lue)
