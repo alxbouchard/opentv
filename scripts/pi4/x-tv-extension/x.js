@@ -8,6 +8,10 @@
  *           (sinon Enregistrer) ; → suivant circule entre J'aime et Enregistrer (signet) de CE post seulement (jamais
  *           un post cité/imbriqué, jamais un bouton masqué) ; anneau blanc/bleu distinct, libellé français tiré de
  *           l'état affiché par X (« Aimé · OK retire », « Enregistré · OK retire ») ;
+ *  → (Son) après J'aime / Enregistrer : pour l'UNIQUE <video> propre et visible du post choisi (jamais un post cité,
+ *           jamais une autre vidéo), focus NATIF sur le VRAI bouton son/muet de SON lecteur X (libellé exact) : OK =
+ *           activation native de Chromium, comme J'aime (icône et état du lecteur de X restent cohérents). Repli SEULEMENT
+ *           sans ce bouton : OK humain vérifié bascule le « muted » de cette vidéo. Jamais play(), volume ni autoplay ;
  *  OK       post : ouvre son permalien x.com ; bouton d'action au focus : RIEN ici — Chromium active lui-même le
  *           bouton au focus (geste humain réel). Jamais de click(), d'événement forgé, de raccourci X simulé ni
  *           d'API. Touche OK tenue (répétition) : bloquée (une activation par appui) ; bouton qui n'appartient plus au
@@ -55,9 +59,13 @@
   // VRAIS boutons de X restaurés : J'aime / Je n'aime plus / Enregistrer (signet) / Retirer des signets — focus seulement
   const ACTION_TESTIDS = ["like", "unlike", "bookmark", "removeBookmark"];
   const ACTION_SEL = ACTION_TESTIDS.map((t) => '[data-testid="' + t + '"]').join(", ");
+  // bouton son/muet NATIF du lecteur X : libellé accessible EXACT (hypothèse non mesurée sur le vrai X), genre 2
+  const MUTE_RE = /^(mute|unmute|couper le son|activer le son|réactiver le son)$/i;
+  const UNMUTE_RE = /^(unmute|activer le son|réactiver le son)$/i;
   const LANE_ATTR = "data-otvx-lane";
   const ACT_ATTR = "data-otvx-act";
   const ACTING_ATTR = "data-otvx-acting";
+  const SND_ATTR = "data-otvx-snd";
   const KEYS = {
     ArrowUp: "up", Up: "up", ArrowDown: "down", Down: "down", ArrowLeft: "left", Left: "left",
     ArrowRight: "right", Right: "right", Enter: "ok", Accept: "ok", Select: "ok"
@@ -70,10 +78,18 @@
                      ["←", "Partager à Hermit ou Muse"], ["Retour", "Revenir"]];
   const HELP_ACT = [["→", "Bouton suivant"], ["OK", "Activer"], ["←", "Revenir au post"], ["↑ ↓", "Post voisin"],
                     ["Retour", "Revenir"]];
+  const HELP_POST_V = HELP_POST.map((h) => h[0] === "→" ? ["→", "J'aime / Enregistrer / Son"] : h);
+  const HELP_MUTE = (lbl) => HELP_ACT.map((h) => h[0] === "OK" ? ["OK", UNMUTE_RE.test(lbl) ? "Activer le son" : "Couper le son"] : h);
+  const HELP_SND = (on) => [["OK", on ? "Couper le son" : "Activer le son"]].concat(HELP_ACT.filter((h) => h[0] !== "OK"));
   const MSG_PICK = "Choisis d'abord un post avec ↑ ↓.";
   const MSG_FAIL = "Partage impossible pour l'instant. Rien n'a été envoyé.";
   const MSG_NOACT = "Ce post n'a pas de bouton J'aime ou Enregistrer visible.";
   const MSG_STALE = "Le fil a changé : choisis de nouveau le post avec ↑ ↓, puis →.";
+  const MSG_SND_PICK = ["Vidéo choisie : son coupé. OK active le son.", "Vidéo choisie : son actif. OK coupe le son."];
+  const MSG_SND_ON = "Son activé pour cette vidéo seulement.";
+  const MSG_SND_OFF = "Son coupé pour cette vidéo.";
+  const MSG_SND_PAUSED = "Son activé ; la vidéo est en pause (OpenTV ne la lance pas).";
+  const MSG_SND_ZERO = "Son activé, mais le volume de cette vidéo est à 0 dans X.";
 
   let focused = null;
   let focusedKey = null;   // snapshot on selection, not on OK after a recycled cell has lost action focus
@@ -95,6 +111,9 @@
   // OK après une sortie forcée (cible perdue ou bloquée) : consommé, jamais une ouverture du post, jusqu'à une flèche
   let staleOk = false;
   let leftGuardUntil = 0;
+  // mode son : vidéo choisie (nœud) et permalien du post au moment du choix ; jamais une autre vidéo
+  let sndEl = null;
+  let sndKey = null;
   // nav.js (document_start, MÊME monde isolé de l'extension) : fenêtre modale, champs quittables, sonde
   const NAV = window.__otvxNav || null;
   function dialogOpen() { return !!NAV && NAV.dialog(); }
@@ -172,7 +191,8 @@
     return e;
   }
   function ensureHelp(on) {
-    const mode = on ? (actEl ? "act" : "post") : "";
+    const mode = on ? (sndEl ? (sndEl.muted ? "snd0" : "snd1") : actEl ? (kindOf(actEl) === 2 ? "m:" + muteLabel(actEl) : "act")
+      : soundTarget(focused) ? "postv" : "post") : "";
     if (on && (!help || !help.isConnected)) {
       help = el("div", "otvx-help");
       help.setAttribute("aria-hidden", "true");
@@ -185,7 +205,9 @@
     if (!help || helpMode === mode) { return; }
     helpMode = mode;
     help.textContent = "";
-    (mode === "act" ? HELP_ACT : HELP_POST).forEach((h, i) => {
+    (mode === "act" ? HELP_ACT : mode === "postv" ? HELP_POST_V : mode === "post" ? HELP_POST :
+      mode.startsWith("m:") ? HELP_MUTE(mode.slice(2)) : HELP_SND(mode === "snd1"))
+      .forEach((h, i) => {
       if (i) { help.appendChild(document.createTextNode(" · ")); }
       help.appendChild(el("b", null, h[0]));
       help.appendChild(document.createTextNode(" " + h[1]));
@@ -232,6 +254,7 @@
       post.classList.add("otvx-focus");
       place(post);
     }
+    ensureHelp(!!help);
   }
   function firstInView(list) {
     return list.find((p) => p.getBoundingClientRect().bottom > 80) || list[0] || null;
@@ -289,7 +312,8 @@
     const bar = actionBar(post);
     const list = bar ? Array.from(bar.querySelectorAll(ACTION_SEL)).filter((b) => ownerPost(b) === post && usable(b))
       : splitRow(post);
-    return list.slice(0, ACTIONS_MAX);
+    const m = nativeMute(post);   // vrai bouton son du lecteur de la vidéo propre : dernier arrêt de →
+    return list.slice(0, ACTIONS_MAX - 1).concat(m ? [m] : []);
   }
   function actionButton(node) {   // reconnaître le bouton même si sa cellule perd son marqueur ; actionValid vérifie le post
     return !!node && node.nodeType === 1 && (chosenButtons.has(node) || node.matches(ACTION_SEL));
@@ -297,7 +321,18 @@
   // genre d'après le data-testid COURANT (paires de ACTION_TESTIDS) ; -1 : plus un bouton d'action reconnu
   function kindOf(node) {
     const i = node && node.nodeType === 1 ? ACTION_TESTIDS.indexOf(node.getAttribute("data-testid")) : -1;
-    return i < 0 ? -1 : i >> 1;
+    return i >= 0 ? i >> 1 : node && node.nodeType === 1 && MUTE_RE.test(muteLabel(node)) ? 2 : -1;
+  }
+  function muteLabel(node) { return (node.getAttribute("aria-label") || "").trim(); }
+  // UNIQUE bouton son du lecteur (data-testid videoPlayer) de l'unique vidéo propre du post : vrai <button> ou
+  // [role=button] focalisable, visible, propre au post ; aucun ou plusieurs : null (repli « muted »)
+  function nativeMute(post) {
+    const v = soundTarget(post);
+    const pl = v ? v.closest('[data-testid="videoPlayer"]') : null;
+    if (!pl || !post.contains(pl)) { return null; }
+    const ms = Array.from(pl.querySelectorAll('button, [role="button"][tabindex]')).filter((b) =>
+      ownerPost(b) === post && MUTE_RE.test(muteLabel(b)) && usable(b) && (b.tagName !== "BUTTON" || nativeAction(b)));
+    return ms.length === 1 ? ms[0] : null;
   }
   function clearActMarks(keep) {   // anneau d'action : jamais sur un autre nœud (copie ou remplaçant posé par X)
     for (const n of Array.from(document.querySelectorAll("[" + ACT_ATTR + "]"))) {
@@ -305,6 +340,7 @@
     }
   }
   function focusAction(btn) {
+    exitSound();
     clearActMarks(btn);
     chosenButtons.add(btn);
     actEl = btn;
@@ -316,6 +352,7 @@
     ensureHelp(true);
   }
   function exitActions() {
+    exitSound();
     if (actEl && document.activeElement === actEl) { actEl.blur(); }
     if (actEl) { clearActMarks(null); }
     if (focused) { focused.removeAttribute(ACTING_ATTR); }
@@ -354,7 +391,9 @@
     }
     const key = permalink(focused);
     const list = actions(focused);
-    if (!key || key !== focusedKey || !list.length) { toast(MSG_NOACT); return; }
+    const v = soundTarget(focused);
+    if (!key || key !== focusedKey || (!list.length && !v)) { toast(MSG_NOACT); return; }
+    if (!list.length) { enterSound(v); return; }   // vidéo sans J'aime / Enregistrer : → va droit au son
     actKey = key;
     focusAction(list[0]);
   }
@@ -363,6 +402,8 @@
     const list = actions(focused);
     if (!list.length) { exitActions(); toast(MSG_NOACT); return; }
     const i = list.indexOf(actEl);
+    const v = soundTarget(focused);
+    if (v && i === list.length - 1 && kindOf(actEl) !== 2) { enterSound(v); return; }   // repli sans bouton son natif
     const j = i < 0 ? 0 : (i + 1) % list.length;
     focusAction(list[j]);
   }
@@ -373,6 +414,62 @@
            !!NAV && !!focused.closest(COLUMN_SEL) && NAV.renderedPost(focused) &&
            ownerPost(actEl) === focused && actKey !== null && permalink(focused) === actKey &&
            actKind >= 0 && kindOf(actEl) === actKind && actions(focused).indexOf(actEl) >= 0;
+  }
+
+  // ---- son (→ après le dernier bouton) : l'UNIQUE <video> propre, visible, hors post cité, du post choisi. Post cité
+  // = article imbriqué (ownerPost) OU bloc portant son propre auteur (User-Name) sans celui du post. Zéro ou plusieurs
+  // vidéos : aucune cible (jamais un choix au rang). Lecture seule ici ; seul toggleSound modifie, sur un OK vérifié.
+  function quotedMedia(post, node) {
+    const head = post.querySelector('[data-testid="User-Name"]');
+    for (let e = node.parentElement; e && e !== post; e = e.parentElement) {
+      if (!(head && e.contains(head)) && e.querySelector('[data-testid="User-Name"]')) { return true; }
+    }
+    return false;
+  }
+  function soundTarget(post) {
+    if (!post || !post.isConnected) { return null; }
+    const vs = own(post, "video").filter((v) => shown(v) && !v.closest("[hidden], [inert]") && !quotedMedia(post, v) &&
+      (typeof v.checkVisibility !== "function" || v.checkVisibility({ visibilityProperty: true })));
+    return vs.length === 1 ? vs[0] : null;
+  }
+  // cible encore vérifiable : même nœud vidéo, toujours l'unique vidéo du MÊME post (permalien du choix), rendu
+  function soundValid() {
+    return !!sndEl && sndEl.isConnected && !!focused && focused.isConnected && !!NAV && !!focused.closest(COLUMN_SEL) &&
+           NAV.renderedPost(focused) && sndKey !== null && focusedKey === sndKey && permalink(focused) === sndKey &&
+           soundTarget(focused) === sndEl && !dialogOpen();
+  }
+  function enterSound(v) {
+    const key = focusedKey;
+    exitActions();
+    sndEl = v;
+    sndKey = key;
+    v.setAttribute(SND_ATTR, "");
+    focused.setAttribute(ACTING_ATTR, "");
+    reveal(v);
+    toast(MSG_SND_PICK[v.muted ? 0 : 1]);
+    ensureHelp(true);
+  }
+  function exitSound() {
+    for (const n of Array.from(document.querySelectorAll("[" + SND_ATTR + "]"))) { n.removeAttribute(SND_ATTR); }
+    const was = !!sndEl;
+    sndEl = null;
+    sndKey = null;
+    if (was && focused) { focused.removeAttribute(ACTING_ATTR); }
+    if (was) { ensureHelp(!!help); }
+  }
+  function toggleSound() {   // REPLI sans bouton son natif ; OK humain vérifié : CETTE vidéo seulement, jamais lancée
+    const v = sndEl;
+    v.muted = !v.muted;
+    toast(v.muted ? MSG_SND_OFF : v.paused ? MSG_SND_PAUSED : v.volume === 0 ? MSG_SND_ZERO : MSG_SND_ON);
+    ensureHelp(true);   // si X recoupe ensuite le son, « volumechange » remet l'aide à « Activer le son »
+  }
+  // mode son : ← revient au post (jamais un partage, garde de sortie), OK bascule, → revient au premier bouton
+  function soundKey(a) {
+    if (a === "left") { exitSound(); leftGuardUntil = performance.now() + LEFT_GUARD_MS; return; }
+    if (!soundValid()) { quitActions(); toast(MSG_STALE); return; }   // vidéo ou post changé : rien basculé
+    if (a === "ok") { toggleSound(); return; }
+    const list = actions(focused);
+    if (list.length) { actKey = sndKey; focusAction(list[0]); }
   }
 
   // ---- OK : permalien du post au focus (même origine, format exact)
@@ -450,6 +547,18 @@
     }
     const feed = feedMode();
     if (!feed || dialogOpen() || (NAV && !NAV.feedReady())) { return; }   // vide : contrôles natifs, nav.js
+    // Mode son : toutes les touches sauf ↑ ↓ consommées ici (jamais l'ouverture du post, un partage ni un contrôle
+    // natif) ; une touche tenue ne rebascule jamais ; ↑ ↓ quittent le mode et naviguent normalement ci-dessous.
+    if (sndEl) {
+      if (editable(ae) || a === "up" || a === "down") { exitSound(); }
+      else {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (NAV) { NAV.markHandled(e); }
+        if (!e.repeat) { soundKey(a); }
+        return;
+      }
+    }
     if (editable(ae)) {   // saisie : touches natives, sauf ↑ ↓ qui quittent un champ autofocusé / d'une ligne
       if (!((a === "up" || a === "down") && NAV && NAV.leaveField(ae))) { return; }
       ae.blur();
@@ -509,6 +618,9 @@
     } else if (actEl && (!focused || permalink(focused) !== actKey || kindOf(actEl) !== actKind)) {
       quitActions();   // DOM réutilisé par X pour un autre post, ou bouton muté en un autre genre : jamais d'action
       toast(MSG_STALE);
+    } else if (sndEl && !soundValid()) {
+      quitActions();   // vidéo remplacée, post recyclé, fenêtre modale : mode son quitté, OK consommé jusqu'à une flèche
+      toast(MSG_STALE);
     }
     ensureHelp(on && !dialogOpen() && (!NAV || NAV.feedReady()));
   }
@@ -519,8 +631,11 @@
     if (!refreshTimer) { refreshTimer = setTimeout(refresh, REFRESH_MS); }
   });
   observer.observe(document.documentElement, { childList: true, characterData: true, subtree: true, attributes: true,
-    attributeFilter: ["hidden", "inert", "aria-hidden", "aria-busy", "data-testid", "role", "style", "class"] });
+    attributeFilter: ["hidden", "inert", "aria-hidden", "aria-busy", "data-testid", "role", "style", "class",
+                    "aria-label"] });
   window.addEventListener("keydown", onKey, true);
+  // libellé de l'aide = état « muted » COURANT de la vidéo choisie (X peut le changer lui-même) ; lecture seule
+  document.addEventListener("volumechange", (e) => { if (sndEl && e.target === sndEl) { ensureHelp(!!help); } }, true);
   // A site keydown handler can recycle the cell AFTER our capture and BEFORE Chromium's
   // native keyboard click. Veto that default action too; never dispatch or replace it.
   window.addEventListener("click", (e) => {

@@ -113,6 +113,12 @@ html.otvx-tv [data-otvx-act] {
   border-radius: 999px !important;
   background: rgba(29, 155, 240, 0.25) !important;
 }
+/* son (→ après J'aime / Enregistrer) : anneau bleu DESSINÉ À L'INTÉRIEUR de la vidéo choisie (jamais rogné par le
+ * cadre arrondi de X) ; aucune taille, aucun masquage, aucune commande de X touchée */
+html.otvx-tv [data-otvx-snd] {
+  outline: 8px solid #1d9bf0 !important;
+  outline-offset: -8px !important;
+}
 /* libellés français des VRAIS boutons du post au focus, tirés de l'état AFFICHÉ par X (data-testid courant) : rien
  * n'est mémorisé par OpenTV ; « … · OK retire » quand X montre l'état déjà activé */
 html.otvx-tv article.otvx-focus [role="group"] [data-testid="like"]:not(article article *)::after,

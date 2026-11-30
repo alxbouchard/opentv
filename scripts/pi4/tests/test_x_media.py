@@ -93,7 +93,8 @@ class TestMediaStatic(unittest.TestCase):
         self.assertIn("ownerPost(b) === post", ro)                             # jamais un bouton d'un post cité
         self.assertIn("!gs.some((h) => h !== g && g.contains(h))", ro)         # le plus interne
         self.assertNotIn("setAttribute", ro)
-        self.assertEqual(set(re.findall(r'setAttribute\(([A-Z_]+)', src)), {"LANE_ATTR", "ACT_ATTR", "ACTING_ATTR"})
+        self.assertEqual(set(re.findall(r'setAttribute\(([A-Z_]+)', src)), {"LANE_ATTR", "ACT_ATTR", "ACTING_ATTR",
+                                                                                "SND_ATTR"})
         self.assertIn("return rowOf(post);", src[src.index("function actionBar(post)"):src.index("function actions(post)")])
         self.assertIn("ownerPost(b) === post && usable(b)", src)
         for bad in (".click(", "dispatchEvent", "fetch(", "sendBeacon", "innerHTML", "localStorage"):

@@ -136,8 +136,17 @@ class TestFeedStatic(unittest.TestCase):
             self.assertNotIn(bad, re.sub(r"/\*.*?\*/", "", css, flags=re.S), bad)
         for f in ("x.js", "nav.js", "xentry.js", "background.js"):
             src = no_comments(read(os.path.join(EXT, f)))
-            for bad in (".play(", "autoplay", ".pause(", "currentTime", ".muted"):
+            for bad in (".play(", "autoplay", ".pause(", "currentTime", "setVolume"):
                 self.assertNotIn(bad, src, (f, bad))                   # aucune lecture forcée ni arrêtée
+            self.assertEqual(re.findall(r"\.volume\s*=(?!=)", src), [], f)   # volume jamais écrit
+            # son : UNE seule écriture de « muted », dans toggleSound (OK humain vérifié, test_x_sound) ; ailleurs aucune
+            muted_w = re.findall(r"\.muted\s*=(?!=)", src)
+            if f == "x.js":
+                self.assertEqual(muted_w, [".muted ="], f)
+                ts = src[src.index("function toggleSound()"):src.index("function soundKey(a)")]
+                self.assertIn("v.muted = !v.muted;", ts)
+            else:
+                self.assertNotIn(".muted", src, f)
 
     def test_xjs_actions_are_focus_only_and_native(self):
         """x.js : identifiants des VRAIS boutons sur UNE ligne exacte ; seuls focus() et blur() les touchent ; OK sur un
@@ -424,7 +433,8 @@ class TestFeedEndToEnd(unittest.TestCase):
         want(p3r["act"] == "p3-like" and p3r["act_in_view"] and not p3r["act_under_help"], "post long : bouton amené")
         want(s["p3_up"]["act"] is None and s["p3_up"]["post"] == "p3", "↑ : quitte actions, lit le post long")
         want(s["p4_seq"] == ["p4-like", "p4-bookmark", "p4-like", "p4-bookmark"], "post cité jamais visé")
-        want(s["p5_seq"] == ["p5-like", "p5-like"], "bouton absent")
+        # p5 (J'aime seul + UNE vidéo propre) : → J'aime, puis « Son » de sa vidéo (aucun bouton au focus)
+        want(s["p5_seq"] == ["p5-like", None], "bouton absent")
         want(s["p6"]["post"] == "p6" and s["p6_right"]["act"] is None and s["p6_right"]["toast"] == NOACT, "aucune action")
         want(s["reuse_site_keys"] == 0 and s["reuse_acts_delta"] == 0 and s["reuse_ok"]["toast"] == STALE and s["reuse_ok"]["act"] is None,
              "DOM réutilisé : OK bloqué")

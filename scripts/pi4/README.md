@@ -2,6 +2,7 @@
 
 **X TV 0.7.24 — télécommande Samsung.** Depuis un post, **Retour** revient dans X. Sur le fil chargé, appuie deux fois sur Retour en moins de trois secondes pour quitter vers OpenTV. Si une fenêtre propose **Fermer**, Retour y place le focus et **OK** la ferme.
 **→** sélectionne J’aime ou Enregistrer sur le post choisi ; seul **OK** active le bouton. Si X retire la sélection, choisis de nouveau avec une flèche. L’état affiché dans X ne confirme pas la sauvegarde sur le compte.
+**Son des vidéos X** : sur un post avec UNE vidéo, **→** après J’aime / Enregistrer place le focus sur le **vrai bouton son** du lecteur X (aide « OK Activer le son ») ; **OK** l’active nativement, pour CETTE vidéo seulement. Rien n’est lancé, le volume n’est pas modifié (§6 sexies-f).
 
 **X TV 0.7.22 — fil vide et publications recyclées** : [récupération à la télécommande, vérification du post avant OK et partage, tests et gate terrain](../../docs/opentv-x-empty-feed.md).
 Corrige le mode D-pad avant le premier article ; ne prétend pas résoudre la cause distante du spinner.
@@ -1679,6 +1680,32 @@ permanent). Témoin sans extension : tout s'affiche.
 
 **Gate terrain (0.7.15)** : sur la TV, le post d'Alex qui montrait un cadre vide (fil ET détail) affiche son aperçu ;
 → J'aime / Enregistrer de ce post, OK une fois ; post long : aucune ligne lisible à côté de l'aide, ↓ montre la suite.
+
+### 6 sexies-f. Son des vidéos X à la télécommande (flèches + OK, sans clavier)
+
+Symptôme (Alex) : le bouton son du lecteur X affiche « muet » par défaut, et → ne l'atteignait pas (J'aime et
+Enregistrer seulement). Désormais, sur le post choisi (↑ ↓) : **→** J'aime, **→** Enregistrer, **→ bouton son de X**
+(post sans J'aime/Enregistrer : → y va directement). Aide du post : « → J'aime / Enregistrer / Son » ; sur le bouton :
+anneau d'action blanc/bleu et « OK Activer le son / Couper le son » (libellé courant de X). **OK** = activation NATIVE
+de Chromium sur ce vrai bouton, comme J'aime : l'icône et l'état du lecteur de X restent cohérents ; OK de nouveau
+re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
+
+- **Cible** : le bouton (vrai `<button>` ou `[role=button]` focalisable) au libellé EXACT Mute / Unmute / Couper le son
+  / Activer le son / Réactiver le son, unique dans le lecteur `videoPlayer` de l'UNIQUE `<video>` propre et visible du
+  post. Jamais une vidéo de post cité (article imbriqué ou carte portant son propre auteur), jamais un post à deux
+  vidéos, jamais une autre vidéo de la page.
+- **Gardes** : celles de J'aime (genre « son », permalien du choix, OK tenu = une activation, post recyclé ou bouton
+  muté : OK consommé, rien activé ni ouvert ; bouton remplacé par X : focus remis à l'unique remplaçant).
+- **Repli** seulement si ce bouton est absent (lecteur sans commande visible) : « Son » (anneau bleu dans la vidéo)
+  et OK humain vérifié bascule la propriété `muted` de CETTE vidéo, avec les mêmes revérifications.
+- **Jamais** `play()`, volume, autoplay, clic forgé, API ni action de compte ; vidéo en pause : elle reste en pause.
+- **Validation hors matériel** (`tests/test_x_sound.py` + `tests/e2e_x_sound.js`, Chrome for Testing complet, politique
+  de lecture automatique par défaut, extension installée par `install.sh --root`, fixtures locales anonymes, vidéos
+  muettes au départ avec une VRAIE piste AAC 440 Hz) : focus seul = silence (AnalyserNode), OK = clic de confiance sur
+  le bouton de la fixture et signal rendu pour CETTE vidéo seulement, OK = re-coupe ; posts cités / deux vidéos /
+  recyclé / bouton remplacé / repli ; J'aime natif et OK sur le post inchangés ; témoin `6eab164` et mutants.
+- **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
+  libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
 ### 6 sexies-c. « Saisir avec le téléphone » : identifiant X sans clavier physique (0.7.10, drapeau, défaut désactivé ; placement et accueil 0.7.11 ; champ « jf » 0.7.12)
 

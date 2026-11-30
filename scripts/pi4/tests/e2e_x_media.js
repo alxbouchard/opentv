@@ -318,7 +318,8 @@ const URLS = { home: "https://x.com/home", status: "https://x.com/fix_poster_sib
           d.active_ok = r1.act_is_active && r2.act_is_active;
           d.toast = r1.toast;
           if (OK_ON.has(id) && r2.act) {
-            const r3 = await key("ArrowRight");   // retour sur J'aime
+            let r3 = await key("ArrowRight");   // retour sur J'aime
+            if (!r3.act) { d.snd_step = true; r3 = await key("ArrowRight"); }   // vidéo propre : « Son » avant J'aime
             const n0 = r3.acts.length;
             await pg.evaluate(() => { if (document.activeElement) { document.activeElement.__orig = 1; } });
             const ok = await key("Enter", 750);
