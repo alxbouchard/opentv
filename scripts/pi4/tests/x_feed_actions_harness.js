@@ -10,10 +10,11 @@ const vm = require("vm");
 
 const SRC = fs.readFileSync(process.argv[2], "utf8");
 const FUNCS = ["ownerPost", "own", "rowOf", "shown", "usable", "actionBar", "nativeAction", "splitRow", "actions",
-               "kindOf"];
-const CONSTS = ["ACTIONS_MAX", "POST_SEL", "ACTION_TESTIDS", "ACTION_SEL"];
+               "kindOf", "muteLabel", "quotedMedia", "soundTarget", "nativeMute"];
+const CONSTS = ["ACTIONS_MAX", "POST_SEL", "ACTION_TESTIDS", "ACTION_SEL", "MUTE_RE"];
 // absentes d'un x.js antérieur (témoin d9500d1) : sortie null pour ce qui en dépend, jamais un faux succès
-const OPTIONAL = new Set(["nativeAction", "splitRow", "kindOf"]);
+const OPTIONAL = new Set(["nativeAction", "splitRow", "kindOf", "muteLabel", "quotedMedia", "soundTarget", "nativeMute",
+                          "MUTE_RE"]);   // bouton son (variantes sans vidéo : aucun ajout attendu)
 
 function extractFunction(name) {
   const m = new RegExp("\\n\\s*function " + name + "\\(").exec(SRC);
@@ -27,7 +28,7 @@ function extractFunction(name) {
 }
 function extractConst(name) {
   const m = new RegExp("\\n\\s*const " + name + " = [^\\n]*;").exec(SRC);
-  if (!m) { throw new Error("constante absente : " + name); }
+  if (!m) { if (OPTIONAL.has(name)) { return ""; } throw new Error("constante absente : " + name); }
   return m[0];
 }
 
