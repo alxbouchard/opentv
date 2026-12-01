@@ -1707,6 +1707,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**J’aime / Enregistrer — diagnostic 0.7.26.** Le contour indique seulement le bouton sélectionné. Après un OK, OpenTV distingue l’absence de clic natif d’un état qui n’a pas changé à l’écran après 1,5 seconde. Une page peut traiter OK autrement qu’avec un clic natif. Ces messages ne disent pas si X a sauvegardé l’action sur le compte ; OpenTV ne retente jamais l’action à ta place.
+
 ### 6 sexies-g. Son AUTOMATIQUE de la vidéo courante (xsound.js, remplace l'activation post par post)
 
 Exigence d'Alex (remplace §6 sexies-f comme mode principal) : en parcourant le fil, la vidéo du post courant a le son

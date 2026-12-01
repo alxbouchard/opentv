@@ -88,7 +88,7 @@
   const MSG_STALE = "Le fil a changé : choisis de nouveau le post avec ↑ ↓, puis →.";
   // OK laissé à Chromium sur un vrai <button> J'aime / Enregistrer sans clic natif : dit pourquoi, jamais remplacé
   const MSG_OK_KEY = "OK n'est pas arrivé comme Entrée : Chromium n'a pas activé le bouton.";
-  const MSG_OK_PAGE = "X a bloqué OK : Chromium n'a pas activé le bouton.";
+  const MSG_OK_PAGE = "OK reçu. Aucun clic natif observé ; vérifie l’état du bouton dans X.";
   const MSG_OK_NONE = "OK n'a pas activé le bouton (aucun clic natif vu par OpenTV).";
   // OK reçu par X (clic natif vu, ou [role=button] qui agit lui-même) mais état AFFICHÉ inchangé : constat d'écran,
   // jamais une panne du serveur supposée, jamais un succès annoncé
