@@ -90,6 +90,10 @@
   const MSG_OK_KEY = "OK n'est pas arrivé comme Entrée : Chromium n'a pas activé le bouton.";
   const MSG_OK_PAGE = "X a bloqué OK : Chromium n'a pas activé le bouton.";
   const MSG_OK_NONE = "OK n'a pas activé le bouton (aucun clic natif vu par OpenTV).";
+  // OK reçu par X (clic natif vu, ou [role=button] qui agit lui-même) mais état AFFICHÉ inchangé : constat d'écran,
+  // jamais une panne du serveur supposée, jamais un succès annoncé
+  const MSG_X_SAME = ["OK reçu, mais X n'a pas changé J'aime à l'écran.", "OK reçu, mais X n'a pas changé Enregistrer à l'écran."];
+  const STATE_MS = 1500;   // délai borné laissé à X pour afficher le nouvel état (mise à jour tardive comprise)
   const MSG_SND_PICK = ["Vidéo choisie : son coupé. OK active le son.", "Vidéo choisie : son actif. OK coupe le son."];
   const MSG_SND_ON = "Son activé pour cette vidéo seulement.";
   const MSG_SND_OFF = "Son coupé pour cette vidéo.";
@@ -118,6 +122,8 @@
   let staleOk = false;
   // OK humain laissé à Chromium (vrai <button> J'aime / Enregistrer vérifié) : { btn, ev, clicked } jusqu'au relâché
   let okWatch = null;
+  // état affiché du MÊME genre sur le MÊME post (permalien du choix) au moment de l'OK : { post, key, kind, before, timer }
+  let stWatch = null;
   let leftGuardUntil = 0;
   // mode son : vidéo choisie (nœud) et permalien du post au moment du choix ; jamais une autre vidéo
   let sndEl = null;
@@ -427,18 +433,48 @@
   // Chromium n'active un <button> qu'avec Entrée (keypress « \r » -> clic natif de confiance) et seulement si la page
   // n'a pas empêché l'action par défaut du keydown. On OBSERVE ce clic, jamais on ne le remplace : sans lui, un message
   // dit pourquoi (touche, page, aucun clic) au lieu d'un « OK Activer » muet. [role=button] : la page agit elle-même
-  // (keyup), rien n'est affirmé. Bouton son : hors de ce suivi.
+  // (keyup), aucun clic attendu. Ensuite (clic vu, ou [role=button]) : état AFFICHÉ du même genre relu après STATE_MS
+  // sur le même post ; inchangé -> constat « OK reçu, mais X n'a pas changé … ». Bouton son : hors de ce suivi.
   function watchOk(e, btn) {
     okWatch = null;
-    if (btn.tagName !== "BUTTON" || actKind > 1) { return; }
-    if (e.key === "Select" || e.key === "Accept") { toast(MSG_OK_KEY); return; }
-    okWatch = { btn: btn, ev: e, clicked: false };
+    stopState();
+    if (actKind > 1) { return; }
+    if (btn.tagName === "BUTTON") {
+      if (e.key === "Select" || e.key === "Accept") { toast(MSG_OK_KEY); return; }
+      okWatch = { btn: btn, ev: e, clicked: false };
+    }
+    watchState();
   }
   function okReleased(e) {   // relâché du MÊME OK (tenu compris) : aucun clic natif vu -> dit, jamais un clic forgé
     const w = okWatch;
     if (!w || !e.isTrusted || keyAction(e) !== "ok") { return; }
     okWatch = null;
-    if (!w.clicked) { toast(w.ev.defaultPrevented ? MSG_OK_PAGE : MSG_OK_NONE); }
+    if (!w.clicked) { stopState(); toast(w.ev.defaultPrevented ? MSG_OK_PAGE : MSG_OK_NONE); }
+  }
+  // état AFFICHÉ de l'unique bouton visible de ce genre du post (data-testid courant + aria-pressed) ; null si ambigu
+  function kindState(post, kind) {
+    const bs = own(post, ACTION_SEL).filter((b) => kindOf(b) === kind && usable(b));
+    return bs.length === 1 ? bs[0].getAttribute("data-testid") + "|" + (bs[0].getAttribute("aria-pressed") || "") : null;
+  }
+  function stopState() {
+    if (stWatch) { clearTimeout(stWatch.timer); stWatch = null; }
+  }
+  function watchState() {   // lecture seule ; un nouvel OK remplace le suivi précédent (double OK)
+    const before = focused ? kindState(focused, actKind) : null;
+    if (before === null) { return; }
+    const w = { post: focused, key: actKey, kind: actKind, before: before, timer: 0 };
+    w.timer = setTimeout(() => judgeState(w), STATE_MS);
+    stWatch = w;
+  }
+  function judgeState(w) {
+    if (stWatch !== w) { return; }
+    stWatch = null;
+    if (okWatch && !okWatch.clicked) { okWatch = null; }   // relâché jamais vu : oublié, rien affirmé
+    const p = w.post;
+    // post, sélection ou permalien changés, fenêtre modale : rien n'est reproché à X
+    if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key || dialogOpen() ||
+        !NAV || !NAV.renderedPost(p)) { return; }
+    if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }
   }
 
   // ---- son (→ après le dernier bouton) : l'UNIQUE <video> propre, visible, hors post cité, du post choisi. Post cité
@@ -672,6 +708,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       okWatch = null;
+      stopState();
       quitActions();
       toast(MSG_STALE);
       return;
@@ -679,5 +716,6 @@
     if (okWatch && okWatch.btn === e.target) { okWatch.clicked = true; }
   }, true);
   window.addEventListener("keyup", okReleased, true);
+  window.addEventListener("pagehide", () => { okWatch = null; stopState(); }, true);
   refresh();
 })();

@@ -15,6 +15,7 @@ X n'est PAS observable ici (aucun compte, aucun réseau). Témoin : 0.7.25 (52f2
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +33,8 @@ STALE = "Le fil a changé : choisis de nouveau le post avec ↑ ↓, puis →."
 OK_KEY = "OK n'est pas arrivé comme Entrée : Chromium n'a pas activé le bouton."
 OK_PAGE = "X a bloqué OK : Chromium n'a pas activé le bouton."
 OK_NONE = "OK n'a pas activé le bouton (aucun clic natif vu par OpenTV)."
+SAME = ["OK reçu, mais X n'a pas changé J'aime à l'écran.", "OK reçu, mais X n'a pas changé Enregistrer à l'écran."]
+SILENT_REFS = ("52f2f00", "2e6b1fd")   # 0.7.25 et le suivi du clic seul : état inchangé jamais signalé
 
 
 def act(post, action, via="click"):
@@ -45,9 +48,17 @@ class TestOkStatic(unittest.TestCase):
         w = src[src.index("function watchOk(e, btn)"):src.index("function quotedMedia(post, node)")]
         for bad in (".click(", "dispatchEvent", "focus(", "preventDefault", "Event(", "sendMessage"):
             self.assertNotIn(bad, w, bad)
-        self.assertIn('if (btn.tagName !== "BUTTON" || actKind > 1) { return; }', w)   # [role=button] / son : rien affirmé
+        self.assertIn("if (actKind > 1) { return; }", w)   # bouton son : hors suivi
         self.assertIn('if (e.key === "Select" || e.key === "Accept") { toast(MSG_OK_KEY); return; }', w)
-        self.assertIn("if (!w.clicked) { toast(w.ev.defaultPrevented ? MSG_OK_PAGE : MSG_OK_NONE); }", w)
+        self.assertIn("if (!w.clicked) { stopState(); toast(w.ev.defaultPrevented ? MSG_OK_PAGE : MSG_OK_NONE); }", w)
+        # état affiché : lecture seule, borné, même post / permalien / genre, jamais un succès annoncé
+        self.assertNotIn("setAttribute", w)
+        self.assertEqual(int(re.search(r"const STATE_MS = (\d+);", src).group(1)), 1500)
+        js = w[w.index("function judgeState(w)"):]
+        self.assertIn("if (stWatch !== w) { return; }", js)
+        self.assertIn("if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key", js)
+        self.assertIn("if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }", js)
+        self.assertIn('window.addEventListener("pagehide", () => { okWatch = null; stopState(); }, true);', src)
         ok = src[src.index('if (a === "ok" && acting) {'):src.index("const feed = feedMode();")]
         self.assertIn("} else { watchOk(e, ae); }", ok)
         ck = src[src.index('window.addEventListener("click", (e) => {'):]
@@ -124,21 +135,53 @@ class TestOkEndToEnd(unittest.TestCase):
         want(r["x_ok"]["acts"] == [] and r["x_ok"]["keys"] == ["Enter!"] and r["x_ok"]["toast"] == OK_PAGE,
              "keydown empêché : dit")
         want(r["k_ok"]["acts"] == [] and r["k_ok"]["toast"] == OK_NONE, "keypress empêché : dit")
+        # état AFFICHÉ après un OK reçu (fenêtre bornée) : constat seulement si même post, même genre, rien changé
+        want(all(r[k]["toast"] == "" for k in ("a1_settle", "a2_settle", "a4_settle")), "état changé : muet")
+        want(r["x_settle"]["toast"] == OK_PAGE and r["k_settle"]["toast"] == OK_NONE, "sans clic : jamais « OK reçu »")
+        want(r["a7_ok"]["acts"] == [act("a7", "like")] and r["a7_ok"]["toast"] == "" and
+             r["a7_settle"]["toast"] == SAME[0] and r["a7_settle"]["act"] == "a7:like", "clic natif ignoré : dit")
+        want(r["a7_ok_bm"]["acts"] == [act("a7", "bookmark")] and r["a7_settle_bm"]["toast"] == SAME[1],
+             "Enregistrer ignoré : dit")
+        want(r["a8_ok"]["acts"] == [act("a8", "like", "keyup")] and r["a8_settle"]["toast"] == SAME[0],
+             "[role=button] sans effet : dit")
+        want(r["a9_settle"]["acts"] == [act("a9", "like")] and r["a9_settle"]["act"] == "a9:unlike" and
+             r["a9_settle"]["toast"] == "", "nœud remplacé : muet")
+        want(r["a10_ok"]["act"] == "a10:like" and r["a10_settle"]["act"] == "a10:unlike" and
+             r["a10_settle"]["toast"] == "", "changement tardif : muet")
+        want(r["a11_settle"]["acts"] == [act("a11", "like")] and r["a11_settle"]["toast"] == STALE,
+             "post recyclé pendant l'attente : jamais X")
+        want(r["a12_settle"]["acts"] == [act("a12", "like"), act("a12", "unlike")] and r["a12_settle"]["toast"] == "",
+             "double OK : un clic par appui, muet")
+        want(r["a13_settle"]["post"] == "a14" and r["a13_settle"]["acts"] == [act("a13", "like")] and
+             r["a13_settle"]["toast"] == "", "post quitté pendant l'attente : jamais X")
         return bad
 
     def test_ok_native_and_never_silent(self):
         r = self.run_e2e(self.ext, "candidate")
         self.assertEqual(self.check(r), [], json.dumps(r, ensure_ascii=False)[:6000])
 
+    def old_xjs(self, ref):
+        if not shutil.which("git") or subprocess.run(["git", "-C", REPO, "cat-file", "-e", ref + "^{commit}"],
+                                                     capture_output=True).returncode:
+            self.fail("témoin %s absent : comparaison historique impossible" % ref)
+        return subprocess.run(["git", "-C", REPO, "show", ref + ":scripts/pi4/x-tv-extension/x.js"],
+                              capture_output=True, check=True).stdout.decode("utf-8")
+
+    def test_previous_refs_silent_when_state_unchanged(self):
+        """Témoins 0.7.25 et 2e6b1fd : clic natif reçu ou [role=button] sans effet -> aucun mot."""
+        for ref in SILENT_REFS:
+            with self.subTest(ref=ref):
+                r = self.run_e2e(self.ext_with(self.old_xjs(ref)), "silent-" + ref)
+                self.assertEqual((r["a7_settle"]["acts"], r["a7_settle"]["toast"]), ([act("a7", "like")], ""))
+                self.assertEqual((r["a8_settle"]["acts"], r["a8_settle"]["toast"]), ([act("a8", "like", "keyup")], ""))
+                bad = self.check(r)
+                for what in ("clic natif ignoré : dit", "Enregistrer ignoré : dit", "[role=button] sans effet : dit"):
+                    self.assertIn(what, bad)
+
     def test_baseline_is_silent_on_same_fixture(self):
         """Témoin 0.7.25 : Entrée active déjà (la voie native n'est pas en cause sur cette fixture), mais tout OK sans
         clic natif laisse l'anneau et « OK Activer » sans un mot — l'état de la photo terrain."""
-        if not shutil.which("git") or subprocess.run(["git", "-C", REPO, "cat-file", "-e", BASELINE + "^{commit}"],
-                                                     capture_output=True).returncode:
-            self.fail("témoin %s absent : comparaison historique impossible" % BASELINE)
-        old = subprocess.run(["git", "-C", REPO, "show", BASELINE + ":scripts/pi4/x-tv-extension/x.js"],
-                             capture_output=True, check=True).stdout.decode("utf-8")
-        r = self.run_e2e(self.ext_with(old), "baseline")
+        r = self.run_e2e(self.ext_with(self.old_xjs(BASELINE)), "baseline")
         self.assertEqual(r["a1_ok"]["acts"], [act("a1", "like")])
         for k, post in (("a5_select", "a5"), ("x_ok", "a1"), ("k_ok", "a1"), ("a6_ok", "a6")):
             self.assertEqual((r[k]["acts"], r[k]["act"], r[k]["toast"]), ([], post + ":like", ""), k)
@@ -152,17 +195,31 @@ class TestOkEndToEnd(unittest.TestCase):
         mutants = {
             "no_click_seen": ("if (okWatch && okWatch.btn === e.target) { okWatch.clicked = true; }", "",
                               "OK : J'aime natif, état affiché, muet"),
-            "silent_veto": ("      okWatch = null;\n      quitActions();\n      toast(MSG_STALE);\n      return;\n", "",
+            "silent_veto": ("      okWatch = null;\n      stopState();\n      quitActions();\n      toast(MSG_STALE);\n      return;\n", "",
                             "veto du clic : visible"),
-            "role_button_claim": ('btn.tagName !== "BUTTON" || ', "", "[role=button] : page"),
+            "role_button_claim": ('    if (btn.tagName === "BUTTON") {\n', "    {\n", "[role=button] : page"),
             "no_key_check": ('if (e.key === "Select" || e.key === "Accept") { toast(MSG_OK_KEY); return; }', "",
                              "Select : dit, jamais remplacé"),
+            "no_same_toast": ("if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }", "",
+                              "clic natif ignoré : dit"),
+            "blame_any_post": ("if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key || "
+                               "dialogOpen() ||\n        !NAV || !NAV.renderedPost(p)) { return; }", "",
+                               "post quitté pendant l'attente : jamais X"),
+            "old_watch_judges": ([("    if (stWatch !== w) { return; }\n", ""),
+                                  ("    stopState();\n    if (actKind > 1)", "    if (actKind > 1)")],
+                                 None, "double OK : un clic par appui, muet"),
+            "native_only_state": ("      okWatch = { btn: btn, ev: e, clicked: false };\n    }\n    watchState();",
+                                  "      okWatch = { btn: btn, ev: e, clicked: false };\n      watchState();\n    }",
+                                  "[role=button] sans effet : dit"),
         }
         src = read(os.path.join(self.ext, "x.js"))
         for name, (old, new, expect) in mutants.items():
             with self.subTest(mutant=name):
-                self.assertEqual(src.count(old), 1, name)
-                bad = self.check(self.run_e2e(self.ext_with(src.replace(old, new)), "mut-" + name))
+                mut = src
+                for o, n in (old if isinstance(old, list) else [(old, new)]):
+                    self.assertEqual(mut.count(o), 1, (name, o))
+                    mut = mut.replace(o, n)
+                bad = self.check(self.run_e2e(self.ext_with(mut), "mut-" + name))
                 self.assertIn(expect, bad, (name, bad))
 
 

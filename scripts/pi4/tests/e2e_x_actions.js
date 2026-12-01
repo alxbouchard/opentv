@@ -53,9 +53,9 @@ function row(id, likeTag) {
     `<div class="cell"><button aria-label="Partager le post" role="button" data-x-press="" type="button" ` +
     `aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><g>${PATH}</g></svg></button></div></div></div></div>`;
 }
-function post(id, n, text, likeTag) {
+function post(id, n, text, likeTag, x) {
   return `<div data-testid="cellInnerDiv"><div><div><article aria-labelledby="l-${id}" role="article" tabindex="0" ` +
-    `data-testid="tweet" data-otv-id="${id}"><div class="row"><div style="width:40px;height:40px;margin-right:8px;` +
+    `data-testid="tweet" data-otv-id="${id}" ${x ? `data-x="${x}"` : ""}><div class="row"><div style="width:40px;height:40px;margin-right:8px;` +
     `border-radius:50%;background:#556"></div><div style="flex:1 1 0px"><div data-testid="User-Name" class="row">` +
     `<span>Auteur ${id}</span>&nbsp;<a href="/u${id}" role="link"><span>@u${id}</span></a>&nbsp;<a ` +
     `href="/u${id}/status/${n}" role="link" id="time-${id}"><time datetime="2026-11-05T10:00:00Z">2 h</time></a></div>` +
@@ -68,7 +68,16 @@ const POSTS = [
   post("a3", 203, "Post A3 : cellule recyclée pendant le choix."),
   post("a4", 204, "Post A4 : OK tenu."),
   post("a5", 205, "Post A5 : touche Select."),
-  post("a6", 206, "Post A6 : la page déplace le focus entre le keydown et le clic natif.")
+  post("a6", 206, "Post A6 : la page déplace le focus entre le keydown et le clic natif."),
+  // état affiché après OK (X simulé) : noop = clic reçu, aucun changement ; replace = nœud remplacé ; late = 700 ms
+  post("a7", 207, "Post A7 : clic natif reçu, X ne change rien.", undefined, "noop"),
+  post("a8", 208, "Post A8 : [role=button] sans effet.", "div", "noop"),
+  post("a9", 209, "Post A9 : X remplace le bouton au changement d'état.", undefined, "replace"),
+  post("a10", 210, "Post A10 : X change l'état tard (700 ms).", undefined, "late"),
+  post("a11", 211, "Post A11 : cellule recyclée pendant l'attente.", undefined, "noop"),
+  post("a12", 212, "Post A12 : double OK rapide."),
+  post("a13", 213, "Post A13 : ↓ vers un autre post pendant l'attente.", undefined, "noop"),
+  post("a14", 214, "Post A14 : voisin.")
 ].join("");
 // mini react-native-web : délégation à la racine (bulle), PressResponder (Entrée : stopPropagation, onPress au clic
 // natif d'un vrai <button>, au keyup d'un pressable non natif), clic du corps d'un post = ouverture, raccourcis globaux.
@@ -81,7 +90,10 @@ function permalink(a){var l=a.querySelector('a[href*="/status/"] time');return l
 function onPress(el,via,e){var a=el.closest("article"),t=el.getAttribute("data-testid");
 window.__acts.push({post:a?a.getAttribute("data-otv-id"):null,href:a?permalink(a):null,action:t,via:via,trusted:e.isTrusted,
 detail:typeof e.detail==="number"?e.detail:null,target:e.target===el?"self":String(e.target.tagName||"").toLowerCase()});
-var n=NEXT[t];if(!n){return;}el.setAttribute("data-testid",n);var on=(n==="unlike"||n==="removeBookmark");el.classList.toggle("on",on);
+var n=NEXT[t];if(!n){return;}var x=a?a.getAttribute("data-x"):"";if(x==="noop"){return;}
+if(x==="late"){setTimeout(function(){flip(el,t,n);},700);return;}
+if(x==="replace"){var c2=el.cloneNode(true);el.replaceWith(c2);flip(c2,t,n);return;}flip(el,t,n);}
+function flip(el,t,n){el.setAttribute("data-testid",n);var on=(n==="unlike"||n==="removeBookmark");el.classList.toggle("on",on);
 var c=el.querySelector("[data-x-count]");if(c){c.textContent=String(Number(c.textContent)+(on?1:-1));}
 el.setAttribute("aria-label",t.indexOf("ike")>=0?(c?c.textContent+" J'aime. ":"")+(on?"Aimé":"J'aime"):(on?"Enregistré":"Enregistrer"));}
 if(XPD){window.addEventListener("keydown",function(e){var x=document.activeElement;if(e.key==="Enter"&&x&&x.closest&&x.closest("article")&&x.tagName!=="ARTICLE"){e.preventDefault();}},true);}
@@ -150,7 +162,7 @@ function page(q) {
       await sleep(400);
     };
     const goPost = async (id) => {
-      for (let i = 0; i < 8 && (await read()).post !== id; i++) { await pg.keyboard.press("ArrowDown"); await sleep(150); }
+      for (let i = 0; i < 16 && (await read()).post !== id; i++) { await pg.keyboard.press("ArrowDown"); await sleep(150); }
       await sleep(800);   // garde de ← et refresh écoulés
       await reset();
       return read();
@@ -162,6 +174,7 @@ function page(q) {
       await sleep(250);
       return read();
     };
+    const settle = async () => { await sleep(1700); return read(); };   // > STATE_MS (1500) après l'OK
     const r = {};
     await load("");
     // A1 : → J'aime (vrai <button> imbriqué) ; OK ; → Enregistrer ; OK ; → J'aime (Aimé) ; OK (retrait)
@@ -172,11 +185,13 @@ function page(q) {
     r.a1_ok2 = await key("Enter", 400);
     r.a1_sel3 = await key("ArrowRight");
     r.a1_ok3 = await key("Enter", 400);
+    r.a1_settle = await settle();
     // A2 : J'aime [role=button] non natif : Chromium ne clique pas, la page agit au keyup (jamais OpenTV)
     await key("ArrowLeft", 800);
     await goPost("a2");
     r.a2_sel = await key("ArrowRight");
     r.a2_ok = await key("Enter", 400);
+    r.a2_settle = await settle();
     // A3 : cellule recyclée (autre permalien, même nœud) entre → et OK : aucune activation
     await key("ArrowLeft", 800);
     await goPost("a3");
@@ -190,6 +205,7 @@ function page(q) {
     await pg.keyboard.down("Enter"); await pg.keyboard.down("Enter"); await pg.keyboard.down("Enter");
     await pg.keyboard.up("Enter"); await sleep(400);
     r.a4_held = await read();
+    r.a4_settle = await settle();
     // A5 : touche « Select » (KEY_SELECT non remappé) sur le bouton choisi : jamais un clic forgé
     await key("ArrowDown", 800);
     await goPost("a5");
@@ -206,16 +222,57 @@ function page(q) {
       l.addEventListener("keydown", function f(e) { if (e.key === "Enter") { l.removeEventListener("keydown", f); b.focus(); } }); });
     r.a6_ok = await key("Enter", 100);
     r.a6_ok2 = await key("Enter", 300);
+    // A7 : clic natif reçu, état affiché inchangé (J'aime puis Enregistrer)
+    await goPost("a7");
+    r.a7_sel = await key("ArrowRight");
+    r.a7_ok = await key("Enter", 300);
+    r.a7_settle = await settle();
+    await key("ArrowRight"); await reset();
+    r.a7_ok_bm = await key("Enter", 300);
+    r.a7_settle_bm = await settle();
+    // A8 : [role=button] qui reçoit l'OK au keyup mais ne change rien
+    await goPost("a8");
+    r.a8_sel = await key("ArrowRight");
+    r.a8_ok = await key("Enter", 300);
+    r.a8_settle = await settle();
+    // A9 : X remplace le nœud (J'aime -> Aimé) ; A10 : changement tardif (700 ms)
+    await goPost("a9");
+    r.a9_sel = await key("ArrowRight");
+    r.a9_ok = await key("Enter", 300);
+    r.a9_settle = await settle();
+    await goPost("a10");
+    r.a10_sel = await key("ArrowRight");
+    r.a10_ok = await key("Enter", 300);
+    r.a10_settle = await settle();
+    // A11 : cellule recyclée (autre permalien) pendant l'attente : jamais un reproche à X
+    await goPost("a11");
+    r.a11_sel = await key("ArrowRight");
+    r.a11_ok = await key("Enter", 300);
+    await pg.evaluate(() => window.__recycle("a11"));
+    r.a11_settle = await settle();
+    // A12 : double OK rapide (aime puis retire) : le second suivi remplace le premier
+    await goPost("a12");
+    r.a12_sel = await key("ArrowRight");
+    await pg.keyboard.press("Enter"); await sleep(120); await pg.keyboard.press("Enter");
+    r.a12_settle = await settle();
+    // A13 : ↓ vers le post voisin pendant l'attente : sélection changée, rien reproché
+    await goPost("a13");
+    r.a13_sel = await key("ArrowRight");
+    r.a13_ok = await key("Enter", 300);
+    r.a13_down = await key("ArrowDown", 100);
+    r.a13_settle = await settle();
     // contrôle négatif ?xpd=1 : la page empêche l'action par défaut d'Entrée dans un post
     await load("?xpd=1");
     await goPost("a1");
     r.x_sel = await key("ArrowRight");
     r.x_ok = await key("Enter", 400);
+    r.x_settle = await settle();
     // contrôle négatif ?xkp=1 : la page empêche l'action par défaut du keypress (aucun clic natif)
     await load("?xkp=1");
     await goPost("a1");
     r.k_sel = await key("ArrowRight");
     r.k_ok = await key("Enter", 400);
+    r.k_settle = await settle();
     out.r = r;
     out.ok = true;
   } finally {
