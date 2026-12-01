@@ -7,6 +7,10 @@ l'UNIQUE <video> propre et visible du post (libellé exact, focus NATIF) ; OK = 
 comme J'aime (même post/permalien, même genre, jamais répétée) : l'icône et l'état du lecteur de X restent cohérents.
 REPLI seulement sans ce bouton : « Son » bascule le « muted » de cette vidéo sur OK humain vérifié.
 Jamais play(), volume, autoplay, clic forgé, API ni action de compte ; jamais un post cité ni une autre vidéo.
+0.7.26 (exigence explicite d'Alex, remplace l'activation post par post) : xsound.js active AUTOMATIQUEMENT le son de
+la vidéo du post courant (test_x_autosound) ; ce banc vérifie désormais que le bouton natif et le repli restent un
+choix MANUEL respecté (OK coupe, OK remet), et ses lectures passent par CDP sans geste (page.evaluate de Playwright
+donne une activation utilisateur qui fausserait la politique de lecture automatique).
 
 - statique : fixture audio exacte (sha256), une seule écriture « muted » (repli), gardes présentes ;
 - bout en bout (Chromium complet réel, extension installée par install.sh, politique de lecture automatique PAR
@@ -41,6 +45,7 @@ STALE = "Le fil a changé : choisis de nouveau le post avec ↑ ↓, puis →."
 PICK_MUTED = "Vidéo choisie : son coupé. OK active le son."
 SND_ON = "Son activé pour cette vidéo seulement."
 SND_PAUSED = "Son activé ; la vidéo est en pause (OpenTV ne la lance pas)."
+SND_OFF = "Son coupé pour cette vidéo."
 RING = "solid 8px rgb(29, 155, 240)"
 ACT_RING = "solid 6px rgb(255, 255, 255)"
 SILENT, AUDIBLE = 0.001, 0.01
@@ -123,12 +128,14 @@ class TestSoundEndToEnd(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout.decode()[-3000:] + p.stderr.decode()[-3000:])
         return json.loads(p.stdout.decode().strip().splitlines()[-1])
 
-    def ext_with(self, label, xjs_src=None, xcss_src=None):
+    def ext_with(self, label, xjs_src=None, xcss_src=None, manifest=None):
         d = tempfile.mkdtemp(prefix="otvxsnd" + label, dir="/tmp")
         self.addCleanup(shutil.rmtree, d, True)
         ext = os.path.join(d, "ext")
         shutil.copytree(self.ext, ext)
-        for name, data in (("x.js", xjs_src), ("x.css", xcss_src)):
+        if manifest is not None:   # extension témoin complète : son manifeste, sans xsound.js (son automatique 0.7.26)
+            os.remove(os.path.join(ext, "xsound.js"))
+        for name, data in (("x.js", xjs_src), ("x.css", xcss_src), ("manifest.json", manifest)):
             if data is not None:
                 with open(os.path.join(ext, name), "wb") as f:
                     f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
@@ -152,25 +159,30 @@ class TestSoundEndToEnd(unittest.TestCase):
              s["r3"]["act"] == "a1-mute" and s["r3"]["act_is_active"] and s["r3"]["snd"] is None and
              s["r3"]["help"].startswith("→ Bouton suivant · OK Activer le son") and s["r3"]["ring"] == ACT_RING,
              "découverte : vrai bouton son de X")
-        want(s["rms_initial"] <= SILENT and s["rms_before"] <= SILENT and v(s["r3"], "a1").get("muted") and
-             v(s["r3"], "a1").get("ev") == 0 and s["r3"]["acts"] == [], "focus seul : aucun son")
-        want(v(s["synthetic"], "a1").get("muted") and v(s["synthetic"], "a1").get("ev") == 0 and
+        # 0.7.26 (exigence d'Alex) : son AUTOMATIQUE de la vidéo du post courant (xsound.js) ; OK sur le bouton son
+        # natif = choix manuel (coupe), respecté pour ce post. Ce banc garde un bouton dont le libellé NE suit PAS l'état
+        # (cas défavorable non mesuré sur le vrai X) ; e2e_x_autosound couvre un libellé synchronisé.
+        want(s["rms_initial"] <= SILENT and s["rms_before"] >= AUDIBLE and v(s["r3"], "a1").get("muted") is False and
+             v(s["r3"], "a1").get("ev") == 1 and s["r3"]["acts"] == [], "sélection : son automatique, aucun clic")
+        want(v(s["synthetic"], "a1").get("muted") is False and v(s["synthetic"], "a1").get("ev") == 1 and
              s["synthetic"]["acts"] == [], "touches synthétiques : rien")
         a1 = v(s["ok1"], "a1")
-        want(s["ok1"]["acts"] == [{"post": "a1", "action": "xmute:a1", "trusted": True}] and a1.get("muted") is False
-             and a1.get("paused") is False and a1.get("volume") == 1 and a1.get("ev") == 1 and others(s["ok1"], {"a1"})
-             and s["ok1"]["url"] == "/home" and s["ok1"]["act_label"] == "Couper le son" and s["ok1"]["act_is_active"]
-             and "OK Couper le son" in s["ok1"]["help"], "OK active le son de a1 seulement")
-        want(s["rms_after"] >= AUDIBLE, "son rendu")
-        want(len(xm(s["ok_held"], "a1")) == 2 and v(s["ok_held"], "a1").get("muted") is True and
-             s["rms_held"] <= SILENT, "OK tenu : une activation, re-coupe")
-        want(len(xm(s["ok2"], "a1")) == 3 and v(s["ok2"], "a1").get("muted") is False, "OK de nouveau")
+        want(s["ok1"]["acts"] == [{"post": "a1", "action": "xmute:a1", "trusted": True}] and a1.get("muted") is True
+             and a1.get("paused") is False and a1.get("volume") == 1 and a1.get("ev") == 2 and others(s["ok1"], {"a1"})
+             and s["ok1"]["url"] == "/home" and s["ok1"]["act_label"] == "Activer le son" and s["ok1"]["act_is_active"]
+             and "OK Activer le son" in s["ok1"]["help"], "OK coupe le son de a1 seulement (choix manuel)")
+        want(s["rms_after"] <= SILENT, "choix manuel : silence rendu")
+        want(len(xm(s["ok_held"], "a1")) == 2 and v(s["ok_held"], "a1").get("muted") is False and
+             s["rms_held"] >= AUDIBLE, "OK tenu : une activation, son remis")
+        want(len(xm(s["ok2"], "a1")) == 3 and v(s["ok2"], "a1").get("muted") is True, "OK de nouveau : recoupé, reste muet")
         want(s["right_back"]["act"] == "a1-like" and s["right_back"]["act_is_active"] and
              s["right_cycle"] == ["a1-bookmark", "a1-mute"], "→ depuis le bouton son")
         want(s["left_exit"]["act"] is None and s["left_exit"]["toast"] == "" and s["left_quick"]["toast"] == "",
              "← sans partage")
-        a2 = v(s["a2_ok"], "a2")
-        want(s["a2_seq"] == ["a2-like", "a2-mute"] and a2.get("muted") is False and a2.get("paused") is True and
+        a2, a2s = v(s["a2_ok"], "a2"), v(s["sel_a2"], "a2")
+        want(a2s.get("muted") is False and a2s.get("paused") is True and a2s.get("t") == 0 and
+             v(s["sel_a2"], "a1").get("muted") is True and
+             s["a2_seq"] == ["a2-like", "a2-mute"] and a2.get("muted") is True and a2.get("paused") is True and
              a2.get("t") == 0 and xm(s["a2_ok"], "a2") == [{"post": "a2", "action": "xmute:a2", "trusted": True}],
              "pause respectée")
         want(s["a3_seq"] == ["a3-like", "a3-bookmark", "a3-like"] and s["a4_seq"] == ["a4-like", "a4-bookmark", "a4-like"]
@@ -185,21 +197,23 @@ class TestSoundEndToEnd(unittest.TestCase):
         want(s["a7_seq"] == ["a7-like", "a7-mute"] and s["a7_ok1"]["toast"] == STALE and s["a7_ok1"]["act"] is None and
              all(v(s[k], "a7").get("muted") and xm(s[k], "a7") == [] and s[k]["url"] == "/home"
                  for k in ("a7_ok1", "a7_ok2")), "recyclé (OK)")
-        want(s["a8_seq"] == ["a8-like", "a8-mute"] and v(s["a8_ok1"], "a8").get("muted") is False and
-             s["a8_ok1"]["act_is_active"] and s["a8_ok1"]["act_new_node"] and s["a8_ok1"]["act_label"] == "Couper le son"
-             and v(s["a8_ok2"], "a8").get("muted") is True and len(xm(s["a8_ok2"], "a8")) == 2,
-             "bouton remplacé : focus remis, re-coupe")
+        want(s["a8_seq"] == ["a8-like", "a8-mute"] and v(s["a8_ok1"], "a8").get("muted") is True and
+             s["a8_ok1"]["act_is_active"] and s["a8_ok1"]["act_new_node"] and s["a8_ok1"]["act_label"] == "Activer le son"
+             and v(s["a8_ok2"], "a8").get("muted") is False and len(xm(s["a8_ok2"], "a8")) == 2,
+             "bouton remplacé : focus remis, son remis")
         want(s["a9_seq"] == ["a9-like", "a9"] and s["a9_ok1"]["snd"] == "a9" and s["a9_ok1"]["ring"] == RING and
-             v(s["a9_ok1"], "a9").get("muted") is False and v(s["a9_ok1"], "a9").get("paused") is True and
-             s["a9_ok1"]["toast"] == SND_PAUSED and "OK Couper le son" in s["a9_ok1"]["help"],
+             v(s["a9_ok1"], "a9").get("muted") is True and v(s["a9_ok1"], "a9").get("paused") is True and
+             s["a9_ok1"]["toast"] == SND_OFF and "OK Activer le son" in s["a9_ok1"]["help"],
              "repli sans bouton natif")
-        want(v(s["a9_held"], "a9").get("ev") == 2 and v(s["a9_held"], "a9").get("muted") is True and
-             v(s["a9_ok2"], "a9").get("ev") == 3, "repli : OK tenu = une bascule")
-        want(v(s["a9_stale"], "a9").get("ev") == 3 and v(s["a9_stale"], "a9").get("muted") is False and
+        want(v(s["a9_held"], "a9").get("ev") == 3 and v(s["a9_held"], "a9").get("muted") is False and
+             s["a9_held"]["toast"] == SND_PAUSED and v(s["a9_ok2"], "a9").get("ev") == 4 and
+             v(s["a9_ok2"], "a9").get("muted") is True, "repli : OK tenu = une bascule")
+        want(v(s["a9_stale"], "a9").get("ev") == 4 and v(s["a9_stale"], "a9").get("muted") is True and
              s["a9_stale"]["toast"] == STALE and s["a9_stale"]["snd"] is None, "repli : recyclé (OK)")
         want(s["like_sel"]["act"] == "a1-like" and
              [a for a in s["like_ok"]["acts"] if a["action"] in ("like", "unlike")] ==
-             [{"post": "a1", "action": "like", "trusted": True}] and v(s["like_ok"], "a1").get("ev") == 3, "J'aime natif")
+             [{"post": "a1", "action": "like", "trusted": True}] and v(s["like_ok"], "a1").get("ev") == 4 and
+             v(s["like_ok"], "a1").get("muted") is True, "J'aime natif ; a1 reste muet (choix manuel)")
         want(all(x["paused"] and x["t"] == 0 for i, x in s["final"]["vids"].items() if i != "a1"), "aucune lecture lancée")
         want(all(a["trusted"] for a in s["final"]["acts"]), "activations de confiance seulement")
         want(s["open"]["reached"], "OK sur le post : ouvre")
@@ -210,33 +224,34 @@ class TestSoundEndToEnd(unittest.TestCase):
         self.assertEqual(self.check_sound(r), [], json.dumps(r["s"], ensure_ascii=False)[:5000])
 
     def test_baseline_never_unmutes(self):
-        """Témoin : x.js de 6eab164 sur la MÊME fixture — → revient à J'aime, aucun son possible (symptôme terrain)."""
+        """Témoin : extension de 6eab164 (manifeste, x.js, x.css ; sans xsound.js) sur la MÊME fixture — → revient à
+        J'aime, aucun son possible (symptôme terrain)."""
         if not shutil.which("git") or subprocess.run(["git", "-C", REPO, "cat-file", "-e", BASELINE + "^{commit}"],
                                                      capture_output=True).returncode:
             self.skipTest("historique git %s absent" % BASELINE)
         old = lambda f: subprocess.run(["git", "-C", REPO, "show", BASELINE + ":scripts/pi4/x-tv-extension/" + f],
                                        capture_output=True, check=True).stdout
-        r = self.run_e2e(self.ext_with("base", old("x.js"), old("x.css")), "base", shots=False)
+        r = self.run_e2e(self.ext_with("base", old("x.js"), old("x.css"), old("manifest.json")), "base", shots=False)
         s = r["s"]
         self.assertEqual((s["r3"]["act"], s["r3"]["snd"]), ("a1-like", None))
         self.assertLessEqual(s["rms_after"], SILENT)
         self.assertTrue(all(x["muted"] for x in s["ok1"]["vids"].values()))
         bad = self.check_sound(r)
-        for what in ("découverte : vrai bouton son de X", "OK active le son de a1 seulement", "son rendu",
-                     "repli sans bouton natif"):
+        for what in ("découverte : vrai bouton son de X", "sélection : son automatique, aucun clic",
+                     "OK coupe le son de a1 seulement (choix manuel)", "repli sans bouton natif"):
             self.assertIn(what, bad)
 
     def test_mutants_detected(self):
         mutants = {
             "repeat": ([("if (e.repeat || !actionValid(ae) || dialogOpen()) {", "if (!actionValid(ae) || dialogOpen()) {")],
-                       "OK tenu : une activation, re-coupe"),
+                       "OK tenu : une activation, son remis"),
             # garde au keydown ET veto du clic natif retirés ensemble (le veto seul bloque déjà : défense en profondeur)
             "valid_ok": ([("if (e.repeat || !actionValid(ae) || dialogOpen()) {", "if (e.repeat || dialogOpen()) {"),
                           ("if (e.target !== document.activeElement || !actionValid(e.target) || dialogOpen()) {",
                            "if (e.target !== document.activeElement || dialogOpen()) {")], "recyclé (OK)"),
             "no_native": ([("concat(m ? [m] : [])", "concat([])")], "découverte : vrai bouton son de X"),
             "restore_kind": ([("if (same.length !== 1) { return false; }", "if (same.length !== 1 || actKind === 2) { return false; }")],
-                             "bouton remplacé : focus remis, re-coupe"),
+                             "bouton remplacé : focus remis, son remis"),
             "quoted": ([("&& !quotedMedia(post, v) &&", "&&")], "post cité / ambigu"),
             "unique": ([("return vs.length === 1 ? vs[0] : null;", "return vs[0] || null;")], "post cité / ambigu"),
             "fb_repeat": ([("if (!e.repeat) { soundKey(a); }", "soundKey(a);")], "repli : OK tenu = une bascule"),

@@ -71,6 +71,17 @@
     },
     {
       "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": [
+        "xsound.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": [
         "http://127.0.0.1/tv*"
       ],
       "js": [

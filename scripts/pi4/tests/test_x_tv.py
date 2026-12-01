@@ -35,7 +35,7 @@ from opentv_pi import VERSION, agentport, agents, config, mcp, musebridge, tools
 
 EXT = os.path.join(PI4, "x-tv-extension")
 EXT_FILES = ("manifest.json", "background.js", "empty.js", "nav.js", "nav.css", "x.js", "x.css", "tvkey.js", "qrcode.js", "xentry.js",
-             "xremote.js")
+             "xremote.js", "xsound.js")
 EXT_DST = "/opt/opentv/share/x-tv-extension"
 INSTALL = os.path.join(PI4, "install.sh")
 UNINSTALL = os.path.join(PI4, "uninstall.sh")
@@ -508,7 +508,7 @@ class TestXExtensionStatic(unittest.TestCase):
             self.assertNotIn(k, m)
         self.assertEqual(m["background"], {"service_worker": "background.js"})
         cs = m["content_scripts"]
-        self.assertEqual(len(cs), 5)   # + xremote.js : Retour physique Samsung (test_x_return)
+        self.assertEqual(len(cs), 6)   # + xremote.js : Retour physique Samsung (test_x_return) ; + xsound.js (test_x_autosound)
         nv = [c for c in cs if "nav.js" in c["js"]][0]                  # Retour/Accueil : autonome, dès le début
         self.assertEqual(sorted(nv["matches"]), ["https://twitter.com/*", "https://x.com/*"])
         self.assertEqual((nv["js"], nv["run_at"], nv.get("all_frames", False)), (["empty.js", "nav.js"], "document_start", False))
@@ -532,7 +532,7 @@ class TestXExtensionStatic(unittest.TestCase):
             self.assertEqual(a.read(), b.read())                                   # copie exacte, jamais modifiée
 
     def test_no_sensitive_api_no_click_no_write_action(self):
-        for f in ("background.js", "empty.js", "nav.js", "x.js", "tvkey.js", "xentry.js"):
+        for f in ("background.js", "empty.js", "nav.js", "x.js", "tvkey.js", "xentry.js", "xsound.js"):
             src = code_only(read(os.path.join(EXT, f)))
             if f == "x.js":   # 0.7.14 : identifiants des VRAIS boutons J'aime/Enregistrer (focus seulement) sur UNE
                 # ligne exacte, retirée avant les interdictions ci-dessous (test_x_feed : aucun clic, aucun événement)
@@ -874,7 +874,7 @@ class TestXExtensionStatic(unittest.TestCase):
 
     @unittest.skipUnless(NODE and os.environ.get("OPENTV_TEST_ACORN"), "acorn absent (OPENTV_TEST_ACORN)")
     def test_extension_scripts_parse_es2020(self):
-        for f in ("background.js", "nav.js", "x.js", "tvkey.js", "xentry.js"):
+        for f in ("background.js", "nav.js", "x.js", "tvkey.js", "xentry.js", "xsound.js"):
             js = ("const a=require(process.argv[1]);a.parse(require('fs').readFileSync(process.argv[2],'utf8'),"
                   "{ecmaVersion:2020,sourceType:'script'});")
             p = subprocess.run([NODE, "-e", js, os.environ["OPENTV_TEST_ACORN"], os.path.join(EXT, f)],

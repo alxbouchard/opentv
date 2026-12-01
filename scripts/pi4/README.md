@@ -2,7 +2,7 @@
 
 **X TV 0.7.24 — télécommande Samsung.** Depuis un post, **Retour** revient dans X. Sur le fil chargé, appuie deux fois sur Retour en moins de trois secondes pour quitter vers OpenTV. Si une fenêtre propose **Fermer**, Retour y place le focus et **OK** la ferme.
 **→** sélectionne J’aime ou Enregistrer sur le post choisi ; seul **OK** active le bouton. Si X retire la sélection, choisis de nouveau avec une flèche. L’état affiché dans X ne confirme pas la sauvegarde sur le compte.
-**Son des vidéos X** : sur un post avec UNE vidéo, **→** après J’aime / Enregistrer place le focus sur le **vrai bouton son** du lecteur X (aide « OK Activer le son ») ; **OK** l’active nativement, pour CETTE vidéo seulement. Rien n’est lancé, le volume n’est pas modifié (§6 sexies-f).
+**Son des vidéos X (candidat, non installé)** : le son s’active **tout seul** sur la vidéo du post courant quand tu passes d’un post à l’autre avec ↑ ↓ ; la vidéo précédente redevient muette. Une seule vidéo a le son à la fois. **→** jusqu’au **vrai bouton son** du lecteur X, puis **OK**, coupe le son de ce post ; il reste coupé jusqu’à ce que tu le remettes. Rien n’est lancé ni mis en pause, le volume n’est pas modifié (§6 sexies-g).
 
 **X TV 0.7.22 — fil vide et publications recyclées** : [récupération à la télécommande, vérification du post avant OK et partage, tests et gate terrain](../../docs/opentv-x-empty-feed.md).
 Corrige le mode D-pad avant le premier article ; ne prétend pas résoudre la cause distante du spinner.
@@ -1706,6 +1706,46 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
   recyclé / bouton remplacé / repli ; J'aime natif et OK sur le post inchangés ; témoin `6eab164` et mutants.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
+
+### 6 sexies-g. Son AUTOMATIQUE de la vidéo courante (xsound.js, remplace l'activation post par post)
+
+Exigence d'Alex (remplace §6 sexies-f comme mode principal) : en parcourant le fil, la vidéo du post courant a le son
+sans OK. Module autonome `x-tv-extension/xsound.js` (x.js et l'activation par OK des boutons inchangés).
+
+- **Post courant** : l'UNIQUE post de premier niveau portant l'anneau de x.js (posé seulement sur une touche réelle) ;
+  avant toute sélection du document, le premier post visible (celui que le premier ↓ choisira). Le mode actions (→)
+  garde le même post : focus horizontal tenu = son conservé.
+- **Vidéo courante** : l'UNIQUE `<video>` propre, rendue, au moins à moitié à l'écran (mêmes filtres que la cible de
+  §6 sexies-f ; une vidéo déjà gérée la reste tant qu'une partie est visible). Refus (et vidéo gérée re-coupée) : post
+  recyclé par X sous l'anneau (permalien relevé à la sélection), vidéo de post cité, deux vidéos, deux posts
+  sélectionnés, hors écran, fenêtre modale, page masquée/quittée. Lecteur chargé en retard ou nœud vidéo remplacé dans
+  le MÊME post : réévalué (nouveau nœud = son, ancien re-coupé).
+- **Transition** : la vidéo précédemment gérée est re-coupée AVANT que la suivante ait le son ; une autre vidéo déjà
+  audible (son mis par X ou ailleurs) = refus, jamais deux sons.
+- **Choix manuel** : si le son de la vidéo suivie passe d'actif à coupé sans ce module (bouton son natif de X à OK,
+  repli de x.js, ou X lui-même), ce post reste muet tant que la page vit, sans lutte ; son remis à la main = de
+  nouveau géré (re-coupé en quittant le post).
+- **Politique de lecture automatique de Chromium respectée, jamais contournée** (aucun drapeau, aucune politique
+  `Autoplay*` au kiosque) : son activé seulement si le document a déjà reçu un geste réel
+  (`navigator.userActivation.hasBeenActive`, donné par les flèches de la télécommande). Mesuré sur Chrome for Testing
+  1248, politique par défaut : sans ce garde, activer le son d'une vidéo lancée muette la fait **mettre en pause** par
+  Chromium (mutant `no_policy`). Conséquences : à l'ouverture de X ou après un changement de document (permalien,
+  retour non restauré du cache), le premier post reste muet jusqu'à la première touche. Si Chromium met malgré tout
+  la vidéo en pause à l'activation, le son est re-coupé, le post marqué « choix manuel », et rien n'est relancé.
+- **Seule écriture** : `muted` de la vidéo courante (ou re-coupe d'une vidéo gérée). Jamais `play()`, `pause()`,
+  volume, clic, événement forgé, API de compte, réglage ni stockage. Vidéo en pause : son préparé, jamais lancée.
+- **Validation hors matériel** (`tests/test_x_autosound.py`) : statique (écritures exactes, filtres identiques à x.js,
+  manifeste, politique standard), Node (vrai bloc `<gate>`, 23 cas + 11 mutants), bout en bout (`e2e_x_autosound.js`,
+  Chromium complet, politique par défaut, vraie piste AAC mesurée par AnalyserNode, états lus par CDP SANS geste car
+  `page.evaluate` de Playwright donne une activation) : vidéos consécutives, jamais deux sons échantillonnés pendant
+  les transitions, choix manuel (y compris recoupé après un son remis), → tenu, pause préparée, arrivées immédiate
+  et à 2 s, nœud remplacé, cité/ambigu, recyclé puis re-sélectionné, modale, hors écran, lecteur qui re-coupe seul
+  (aucune lutte), touches synthétiques ; témoin `52f2f00` (0.7.25) et mutants. `test_x_sound.py` vérifie que le
+  bouton natif et le repli restent un choix manuel respecté.
+- **Limites** : le vrai lecteur de X n'est **pas** mesuré (compte privé). S'il re-coupe lui-même l'élément après
+  l'activation, le post reste muet (pas de lutte) et → Son + OK reste le recours. Si le libellé de son bouton ne suit
+  pas l'état réel, l'aide « OK Activer/Couper le son » peut être inversée pour ce post. Sortie HDMI de la Pi non
+  couverte ; aucune vérification sur la TV.
 
 ### 6 sexies-c. « Saisir avec le téléphone » : identifiant X sans clavier physique (0.7.10, drapeau, défaut désactivé ; placement et accueil 0.7.11 ; champ « jf » 0.7.12)
 

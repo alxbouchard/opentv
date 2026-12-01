@@ -151,8 +151,19 @@ const STATUS = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><titl
       contentType: "text/html; charset=utf-8", body: /\/status\//.test(new URL(route.request().url()).pathname) ? STATUS : PAGE }));
     await ctx.route(/^https?:\/\/(?!(x|twitter)\.com\/|video\.twimg\.com\/otv\/)/, (route) => route.abort());
     const page = ctx.pages()[0] || await ctx.newPage();
-    const until = (fn, what, ms, arg) => page.waitForFunction(fn, arg, { timeout: ms || 8000 }).catch((e) => {
-      throw new Error(what + " — " + String(e && e.message || e).split("\n")[0]); });
+    // Lectures et préparations du banc SANS geste (CDP, userGesture:false) : page.evaluate/waitForFunction de Playwright
+    // donnent une activation utilisateur à la page, ce qui fausserait la politique de lecture automatique (xsound.js)
+    const cdp = await ctx.newCDPSession(page);
+    const pe = async (fn, arg) => {
+      const r = await cdp.send("Runtime.evaluate", { expression: "(" + fn.toString() + ")(" +
+        (arg === undefined ? "" : JSON.stringify(arg)) + ")", returnByValue: true, userGesture: false });
+      if (r.exceptionDetails) { throw new Error("eval : " + JSON.stringify(r.exceptionDetails).slice(0, 400)); }
+      return r.result.value;
+    };
+    const until = async (fn, what, ms, arg) => {
+      const end = Date.now() + (ms || 8000);
+      for (;;) { if (await pe(fn, arg)) { return; } if (Date.now() > end) { throw new Error(what + " — délai dépassé"); } await sleep(50); }
+    };
 
     await page.goto("https://x.com/home");
     await until(() => document.documentElement.classList.contains("otvx-tv") && !!document.querySelector(".otvx-help"), "fil TV");
@@ -160,7 +171,7 @@ const STATUS = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><titl
     await until(() => { const v = document.getElementById("v-a1"); return !v.paused && v.currentTime > 0.2; },
       "lecture auto MUETTE de X (fixture) non démarrée", 8000);
 
-    const st = () => page.evaluate(() => {
+    const st = () => pe(() => {
       const ae = document.activeElement, f = document.querySelector("article.otvx-focus");
       const act = document.querySelector("[data-otvx-act]"), snd = document.querySelector("[data-otvx-snd]");
       const help = document.querySelector(".otvx-help"), toast = document.querySelector(".otvx-toast");
@@ -183,10 +194,10 @@ const STATUS = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><titl
     });
     const rms = async (id, ms) => {   // RMS maximal du signal rendu (après « muted ») sur une fenêtre bornée
       let m = 0;
-      for (let t = 0; t < (ms || 600); t += 60) { m = Math.max(m, await page.evaluate((i) => window.__rms(i), id)); await sleep(60); }
+      for (let t = 0; t < (ms || 600); t += 60) { m = Math.max(m, await pe((i) => window.__rms(i), id)); await sleep(60); }
       return Math.round(m * 10000) / 10000;
     };
-    const clearToast = () => page.evaluate(() => { const t = document.querySelector(".otvx-toast"); if (t) { t.hidden = true; t.textContent = ""; } });
+    const clearToast = () => pe(() => { const t = document.querySelector(".otvx-toast"); if (t) { t.hidden = true; t.textContent = ""; } });
     const key = async (k, ms) => { await page.keyboard.press(k); await sleep(ms || 150); return st(); };
     const goPost = async (id) => {
       for (let i = 0; i < 14 && (await st()).post !== id; i++) { await page.keyboard.press("ArrowDown"); await sleep(150); }
@@ -206,7 +217,7 @@ const STATUS = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><titl
     s.rms_before = await rms("a1");
     s.shot_selected = await shot("x-sound-selected-" + cfg.label + ".png");
     // B. touches SYNTHÉTIQUES de la page : rien
-    await page.evaluate(() => { for (const k of ["Enter", "ArrowRight", "ArrowLeft"]) {
+    await pe(() => { for (const k of ["Enter", "ArrowRight", "ArrowLeft"]) {
       (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); } });
     await sleep(300);
     s.synthetic = await st();
@@ -244,7 +255,7 @@ const STATUS = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><titl
     s.sel_a6 = await goPost("a6");
     s.a6_right = await key("ArrowRight", 200);
     await clearToast();
-    await page.evaluate(() => window.__recycle("a6"));
+    await pe(() => window.__recycle("a6"));
     await sleep(700);
     s.a6_refresh = await st();
     s.a6_ok1 = await key("Enter", 300);
@@ -253,13 +264,13 @@ const STATUS = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><titl
     s.sel_a7 = await goPost("a7");
     s.a7_seq = [(await key("ArrowRight")).act, (await key("ArrowRight")).act];
     await clearToast();
-    await page.evaluate(() => { window.__atOK = () => window.__recycle("a7"); });
+    await pe(() => { window.__atOK = () => window.__recycle("a7"); });
     s.a7_ok1 = await key("Enter", 300);
     s.a7_ok2 = await key("Enter", 300);
     // L. a8 : X REMPLACE le bouton son au clic : focus remis au nouveau nœud du même genre ; OK re-coupe
     s.sel_a8 = await goPost("a8");
     s.a8_seq = [(await key("ArrowRight")).act, (await key("ArrowRight")).act];
-    await page.evaluate(() => { document.activeElement.__orig = 1; });
+    await pe(() => { document.activeElement.__orig = 1; });
     s.a8_ok1 = await key("Enter", 700);
     s.a8_ok2 = await key("Enter", 700);
     await key("ArrowLeft", 800);
@@ -272,11 +283,11 @@ const STATUS = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><titl
     s.a9_held = await st();
     s.a9_ok2 = await key("Enter", 300);
     await clearToast();
-    await page.evaluate(() => { window.__atOK = () => window.__recycle("a9"); });
+    await pe(() => { window.__atOK = () => window.__recycle("a9"); });
     s.a9_stale = await key("Enter", 300);
     await key("ArrowUp", 200);
     // M. J'aime de a1 toujours natif (une activation), son de a1 inchangé ; OK sur le post l'ouvre toujours
-    await page.evaluate(() => window.scrollTo(0, 0)); await sleep(200);
+    await pe(() => window.scrollTo(0, 0)); await sleep(200);
     for (let i = 0; i < 12 && (await st()).post !== "a1"; i++) { await page.keyboard.press("ArrowUp"); await sleep(150); }
     await sleep(800);
     s.like_sel = await key("ArrowRight");
