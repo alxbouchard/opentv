@@ -461,7 +461,7 @@
   }
   function watchState() {   // lecture seule ; un nouvel OK remplace le suivi précédent (double OK)
     const before = focused ? kindState(focused, actKind) : null;
-    if (before === null) { return; }
+    if (before === null) { okWatch = null; return; }
     const w = { post: focused, key: actKey, kind: actKind, before: before, timer: 0 };
     w.timer = setTimeout(() => judgeState(w), STATE_MS);
     stWatch = w;
@@ -469,11 +469,13 @@
   function judgeState(w) {
     if (stWatch !== w) { return; }
     stWatch = null;
-    if (okWatch && !okWatch.clicked) { okWatch = null; }   // relâché jamais vu : oublié, rien affirmé
+    const missed = okWatch && !okWatch.clicked;
+    okWatch = null;   // relâché jamais vu : ne pas conserver l’événement ni le bouton
+    if (missed) { return; }
     const p = w.post;
     // post, sélection ou permalien changés, fenêtre modale : rien n'est reproché à X
     if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key || dialogOpen() ||
-        !NAV || !NAV.renderedPost(p)) { return; }
+        actKey !== w.key || actKind !== w.kind || !NAV || !NAV.renderedPost(p)) { return; }
     if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }
   }
 

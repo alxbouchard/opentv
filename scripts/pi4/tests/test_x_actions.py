@@ -34,7 +34,7 @@ OK_KEY = "OK n'est pas arrivé comme Entrée : Chromium n'a pas activé le bouto
 OK_PAGE = "X a bloqué OK : Chromium n'a pas activé le bouton."
 OK_NONE = "OK n'a pas activé le bouton (aucun clic natif vu par OpenTV)."
 SAME = ["OK reçu, mais X n'a pas changé J'aime à l'écran.", "OK reçu, mais X n'a pas changé Enregistrer à l'écran."]
-SILENT_REFS = ("52f2f00", "2e6b1fd")   # 0.7.25 et le suivi du clic seul : état inchangé jamais signalé
+SILENT_REFS = ("52f2f00", "35dba31")   # 0.7.25 et le suivi du clic seul : état inchangé jamais signalé
 
 
 def act(post, action, via="click"):
@@ -203,7 +203,7 @@ class TestOkEndToEnd(unittest.TestCase):
             "no_same_toast": ("if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }", "",
                               "clic natif ignoré : dit"),
             "blame_any_post": ("if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key || "
-                               "dialogOpen() ||\n        !NAV || !NAV.renderedPost(p)) { return; }", "",
+                               "dialogOpen() ||\n        actKey !== w.key || actKind !== w.kind || !NAV || !NAV.renderedPost(p)) { return; }", "",
                                "post quitté pendant l'attente : jamais X"),
             "old_watch_judges": ([("    if (stWatch !== w) { return; }\n", ""),
                                   ("    stopState();\n    if (actKind > 1)", "    if (actKind > 1)")],
