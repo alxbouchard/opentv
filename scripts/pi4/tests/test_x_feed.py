@@ -167,7 +167,7 @@ class TestFeedStatic(unittest.TestCase):
         self.assertLess(src.index(ok), src.index('if (!feed || dialogOpen()'))
         self.assertIn("if (e.repeat || !actionValid(ae) || dialogOpen()) {", ok)
         calls = set(re.findall(r"([A-Za-z_.]+)\(", ok))
-        self.assertEqual(calls, {"actionValid", "leaveButton", "toast", "dialogOpen",
+        self.assertEqual(calls, {"actionValid", "leaveButton", "toast", "dialogOpen", "watchOk",
                                  "e.preventDefault", "e.stopImmediatePropagation", "NAV.markHandled"}, calls)
         av = src[src.index("function actionValid(node)"):src.index("function permalink(post)")]
         for need in ("node === actEl", "actEl.isConnected", "ownerPost(actEl) === focused", "actKey !== null",

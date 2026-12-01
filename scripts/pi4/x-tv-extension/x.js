@@ -15,7 +15,8 @@
  *  OK       post : ouvre son permalien x.com ; bouton d'action au focus : RIEN ici — Chromium active lui-même le
  *           bouton au focus (geste humain réel). Jamais de click(), d'événement forgé, de raccourci X simulé ni
  *           d'API. Touche OK tenue (répétition) : bloquée (une activation par appui) ; bouton qui n'appartient plus au
- *           post choisi (DOM réutilisé par X) : bloqué, mode actions quitté ;
+ *           post choisi (DOM réutilisé par X) : bloqué, mode actions quitté ; OK sans clic natif sur le vrai <button>
+ *           (touche Select/Accept, Entrée empêchée par la page, clic détourné) : message, jamais un clic de remplacement ;
  *  ←        post : partage à « Hermit ou Muse » SEULEMENT son texte visible (≤ 2400) et son auteur visible (≤ 120) —
  *           jamais une URL, un lien, un média, un cookie ni du HTML ; geste humain uniquement. En mode actions : revient
  *           au post SANS partager (répétition et second ← immédiat absorbés pendant LEFT_GUARD_MS) ;
@@ -85,6 +86,10 @@
   const MSG_FAIL = "Partage impossible pour l'instant. Rien n'a été envoyé.";
   const MSG_NOACT = "Ce post n'a pas de bouton J'aime ou Enregistrer visible.";
   const MSG_STALE = "Le fil a changé : choisis de nouveau le post avec ↑ ↓, puis →.";
+  // OK laissé à Chromium sur un vrai <button> J'aime / Enregistrer sans clic natif : dit pourquoi, jamais remplacé
+  const MSG_OK_KEY = "OK n'est pas arrivé comme Entrée : Chromium n'a pas activé le bouton.";
+  const MSG_OK_PAGE = "X a bloqué OK : Chromium n'a pas activé le bouton.";
+  const MSG_OK_NONE = "OK n'a pas activé le bouton (aucun clic natif vu par OpenTV).";
   const MSG_SND_PICK = ["Vidéo choisie : son coupé. OK active le son.", "Vidéo choisie : son actif. OK coupe le son."];
   const MSG_SND_ON = "Son activé pour cette vidéo seulement.";
   const MSG_SND_OFF = "Son coupé pour cette vidéo.";
@@ -110,6 +115,8 @@
   let actKind = -1;
   // OK après une sortie forcée (cible perdue ou bloquée) : consommé, jamais une ouverture du post, jusqu'à une flèche
   let staleOk = false;
+  // OK humain laissé à Chromium (vrai <button> J'aime / Enregistrer vérifié) : { btn, ev, clicked } jusqu'au relâché
+  let okWatch = null;
   let leftGuardUntil = 0;
   // mode son : vidéo choisie (nœud) et permalien du post au moment du choix ; jamais une autre vidéo
   let sndEl = null;
@@ -415,6 +422,22 @@
            ownerPost(actEl) === focused && actKey !== null && permalink(focused) === actKey &&
            actKind >= 0 && kindOf(actEl) === actKind && actions(focused).indexOf(actEl) >= 0;
   }
+  // Chromium n'active un <button> qu'avec Entrée (keypress « \r » -> clic natif de confiance) et seulement si la page
+  // n'a pas empêché l'action par défaut du keydown. On OBSERVE ce clic, jamais on ne le remplace : sans lui, un message
+  // dit pourquoi (touche, page, aucun clic) au lieu d'un « OK Activer » muet. [role=button] : la page agit elle-même
+  // (keyup), rien n'est affirmé. Bouton son : hors de ce suivi.
+  function watchOk(e, btn) {
+    okWatch = null;
+    if (btn.tagName !== "BUTTON" || actKind > 1) { return; }
+    if (e.key === "Select" || e.key === "Accept") { toast(MSG_OK_KEY); return; }
+    okWatch = { btn: btn, ev: e, clicked: false };
+  }
+  function okReleased(e) {   // relâché du MÊME OK (tenu compris) : aucun clic natif vu -> dit, jamais un clic forgé
+    const w = okWatch;
+    if (!w || !e.isTrusted || keyAction(e) !== "ok") { return; }
+    okWatch = null;
+    if (!w.clicked) { toast(w.ev.defaultPrevented ? MSG_OK_PAGE : MSG_OK_NONE); }
+  }
 
   // ---- son (→ après le dernier bouton) : l'UNIQUE <video> propre, visible, hors post cité, du post choisi. Post cité
   // = article imbriqué (ownerPost) OU bloc portant son propre auteur (User-Name) sans celui du post. Zéro ou plusieurs
@@ -541,9 +564,9 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         if (NAV) { NAV.markHandled(e); }
-        if (!e.repeat) { leaveButton(ae); staleOk = true; toast(MSG_STALE); }
-      }
-      return;   // verified native button: no substitute action
+        if (!e.repeat) { okWatch = null; leaveButton(ae); staleOk = true; toast(MSG_STALE); }
+      } else { watchOk(e, ae); }   // verified native button: Chromium activates, observed only, never substituted
+      return;
     }
     const feed = feedMode();
     if (!feed || dialogOpen() || (NAV && !NAV.feedReady())) { return; }   // vide : contrôles natifs, nav.js
@@ -637,13 +660,20 @@
   // libellé de l'aide = état « muted » COURANT de la vidéo choisie (X peut le changer lui-même) ; lecture seule
   document.addEventListener("volumechange", (e) => { if (sndEl && e.target === sndEl) { ensureHelp(!!help); } }, true);
   // A site keydown handler can recycle the cell AFTER our capture and BEFORE Chromium's
-  // native keyboard click. Veto that default action too; never dispatch or replace it.
+  // native keyboard click. Veto that default action too; never dispatch or replace it. A veto is visible: the mode
+  // is left (ring and « OK Activer » removed) and OK is consumed until an arrow, never a silent dead button.
   window.addEventListener("click", (e) => {
     if (!e.isTrusted || e.detail !== 0 || !(actionButton(e.target) || e.target === actEl)) { return; }
     if (e.target !== document.activeElement || !actionValid(e.target) || dialogOpen()) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      okWatch = null;
+      quitActions();
+      toast(MSG_STALE);
+      return;
     }
+    if (okWatch && okWatch.btn === e.target) { okWatch.clicked = true; }
   }, true);
+  window.addEventListener("keyup", okReleased, true);
   refresh();
 })();
