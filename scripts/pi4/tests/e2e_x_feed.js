@@ -173,7 +173,8 @@ try{ms.endOfStream();}catch(e){}});sb.appendBuffer(buf);}).catch(function(){v.se
 // externe, post cité (ses boutons) dans ce groupe et un Enregistrer propre MASQUÉ ; k7 : rangée SCINDÉE (J'aime et
 // Enregistrer dans deux groupes sans groupe commun, nœud remplacé au changement d'état) ; k8 : scindée + post cité
 // (bouton masqué par x.css et lien VISIBLE marqué Enregistrer) ; k9..k12 : scindées refusées (deux J'aime, rôle
-// imité, bouton d'envoi de formulaire, trois éléments).
+// imité, bouton d'envoi de formulaire, trois éléments) ; k13 : J'aime choisi MUTÉ SUR PLACE en Enregistrer (et
+// l'Enregistrer voisin en J'aime) SANS aucune touche : seul le refresh différé peut invalider la sélection.
 const KBTN = (id, t, n) => `<div><button data-testid="${t}" type="button" aria-label="${t}" data-otv-btn="${id}-${t}">` +
   `${ICON}${n === undefined ? "" : `<span>${n}</span>`}</button></div>`;
 const KQUOTE = `<div class="quote" role="link" tabindex="0"><article data-testid="tweet" data-otv-id="q6" tabindex="-1">` +
@@ -218,7 +219,9 @@ const KPOSTS = [
   post("k12", { name: "K12", handle: "ktwelve", n: 112, text: "Scindée : trois éléments.",
                extra: `<div role="group" class="bar">${KBTN("k12", "like", 1)}</div><div role="group" class="bar">` +
                `${KBTN("k12", "bookmark")}</div><div role="group" class="bar"><div><button data-testid="like" ` +
-               `type="button" data-otv-btn="k12-like2">${ICON}</button></div></div>` })
+               `type="button" data-otv-btn="k12-like2">${ICON}</button></div></div>` }),
+  post("k13", { name: "K13", handle: "kthirteen", n: 113, text: "J'aime muté sur place sans OK (refresh seul).",
+                bar: ["like", "bookmark"] })
 ].join("");
 function feed(cap, body) {
   const tl = `<div class="sticky"><span>Pour vous</span><span>Abonnements</span></div><div${cap ? ' class="cap"' : ""}>` +
@@ -362,6 +365,21 @@ const LOGIN = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title
         k[id] = await kk("ArrowRight", 200);
         k[id + "_acts"] = mine(k[id], id);
       }
+      // J. mutation sur place SANS OK : J'aime choisi devient Enregistrer (l'Enregistrer voisin devient J'aime, même
+      // rangée, même post) ; aucune touche, donc ni veto de clic ni contrôle du keydown : le refresh différé SEUL doit
+      // invalider la sélection AVANT tout OK ; OK suivant consommé ; puis → explicite = nouvelle sélection, OK natif.
+      await goPost("k13"); k.k13_sel = await kk("ArrowRight"); await kclear();
+      await page.evaluate(() => { window.__kf = []; const a = document.querySelector('[data-otv-btn="k13-like"]');
+        const b = document.querySelector('[data-otv-btn="k13-bookmark"]');
+        a.setAttribute("data-testid", "bookmark"); b.setAttribute("data-testid", "like"); });
+      await sleep(600);   // > REFRESH_MS : refresh différé passé, aucune touche entre-temps
+      k.k13_refresh = await ks();
+      k.k13_refresh_keys = await page.evaluate(() => window.__kf.slice());
+      k.k13_ok1 = await kk("Enter", 300);
+      k.k13_ok1_acts = mine(k.k13_ok1, "k13");
+      await kclear(); k.k13_resel = await kk("ArrowRight");
+      k.k13_ok2 = await kk("Enter", 300);
+      k.k13_acts = mine(k.k13_ok2, "k13");
       out.k = k;
       process.stdout.write(JSON.stringify(out) + "\n");
       return;

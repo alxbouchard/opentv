@@ -482,6 +482,19 @@ class TestFeedEndToEnd(unittest.TestCase):
                               {"post": "k7", "action": "unlike", "trusted": True}], "groupes disjoints : atteignables")
         want(k["k8_seq"] == ["k8-like", "k8-bookmark", "k8-like"] and k["k8_acts"] == [],
              "scindé : jamais le post cité")
+        # k13 : mutation sur place SANS aucun OK (ni keydown ni veto de clic) : le refresh différé seul invalide
+        want(k["k13_sel"]["act"] == "k13-like" and k["k13_sel"]["act_is_active"] and k["k13_sel"]["act_testid"] == "like",
+             "sélection k13")
+        r13 = k["k13_refresh"]
+        want(k["k13_refresh_keys"] == [] and r13["acts"] == k["k13_sel"]["acts"] and r13["act"] is None and
+             not r13["acting"] and r13["active"] != "k13-like" and r13["toast"] == STALE,
+             "mutation sur place sans OK : refresh invalide avant OK")
+        want(k["k13_ok1_acts"] == [] and k["k13_ok1"]["url"] == "/kinds" and k["k13_ok1"]["act"] is None and
+             k["k13_ok1"]["toast"] == STALE, "mutation sur place sans OK : OK suivant consommé")
+        want(k["k13_resel"]["act"] == "k13-like" and k["k13_resel"]["act_testid"] == "bookmark" and
+             k["k13_resel"]["act_is_active"] and k["k13_resel"]["toast"] == "" and
+             k["k13_acts"] == [{"post": "k13", "action": "bookmark", "trusted": True}] and
+             k["k13_ok2"]["url"] == "/kinds", "resélection explicite : Enregistrer choisi puis activé")
         for p, what in (("k9", "scindé ambigu : rien"), ("k12", "scindé ambigu : rien"),
                         ("k10", "scindé non natif : rien"), ("k11", "scindé non natif : rien")):
             want(k[p]["act"] is None and k[p]["active"] == "BODY" and k[p]["toast"] == NOACT and
@@ -529,7 +542,8 @@ class TestFeedEndToEnd(unittest.TestCase):
                              "const same = actions(focused).slice(0, 1);",
                              "J'aime retiré (refresh) : OK n'active pas Enregistrer"),
             "valid_kind": ("actKind >= 0 && kindOf(actEl) === actKind && ", "", "mutation sur place (clic) : veto"),
-            "refresh_kind": (" || kindOf(actEl) !== actKind)) {", ")) {", "mutation sur place : refresh quitte"),
+            "refresh_kind": (" || kindOf(actEl) !== actKind)) {", ")) {",
+                             "mutation sur place sans OK : refresh invalide avant OK"),   # k4 : déjà quitté par le veto
             "stale_open": ("if (staleOk) { toast(MSG_STALE); return true; }", "", "OK périmé : aucun post ouvert"),
             "innermost_any": ("all.filter((g) => bs.every((b) => g.contains(b)))", "all.filter((g) => bs.some((b) => g.contains(b)))",
                               "groupe imbriqué : Enregistrer atteignable"),
