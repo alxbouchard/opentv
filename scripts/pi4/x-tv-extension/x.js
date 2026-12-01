@@ -102,6 +102,7 @@
   let helpMode = "";
   let toastEl = null;
   let toastTimer = 0;
+  let soundToast = false;
   let refreshTimer = 0;
   let sharing = false;
   // mode actions : bouton au focus, permalien du post au moment du choix (DOM réutilisé par X = refus), genre du bouton
@@ -220,7 +221,8 @@
       help.appendChild(document.createTextNode(" " + h[1]));
     });
   }
-  function toast(text) {
+  function toast(text, forSound = false) {
+    soundToast = forSound;
     if (!toastEl || !toastEl.isConnected) {
       toastEl = el("div", "otvx-toast");
       toastEl.setAttribute("role", "status");
@@ -469,7 +471,7 @@
     v.setAttribute(SND_ATTR, "");
     focused.setAttribute(ACTING_ATTR, "");
     reveal(v);
-    toast(MSG_SND_PICK[v.muted ? 0 : 1]);
+    toast(MSG_SND_PICK[v.muted ? 0 : 1], true);
     ensureHelp(true);
   }
   function exitSound() {
@@ -477,13 +479,15 @@
     const was = !!sndEl;
     sndEl = null;
     sndKey = null;
+    // Le prochain OK vise désormais un autre contrôle : retirer seulement l'ancienne consigne audio.
+    if (was && soundToast && toastEl) { clearTimeout(toastTimer); toastEl.hidden = true; soundToast = false; }
     if (was && focused) { focused.removeAttribute(ACTING_ATTR); }
     if (was) { ensureHelp(!!help); }
   }
   function toggleSound() {   // REPLI sans bouton son natif ; OK humain vérifié : CETTE vidéo seulement, jamais lancée
     const v = sndEl;
     v.muted = !v.muted;
-    toast(v.muted ? MSG_SND_OFF : v.paused ? MSG_SND_PAUSED : v.volume === 0 ? MSG_SND_ZERO : MSG_SND_ON);
+    toast(v.muted ? MSG_SND_OFF : v.paused ? MSG_SND_PAUSED : v.volume === 0 ? MSG_SND_ZERO : MSG_SND_ON, true);
     ensureHelp(true);   // si X recoupe ensuite le son, « volumechange » remet l'aide à « Activer le son »
   }
   // mode son : ← revient au post (jamais un partage, garde de sortie), OK bascule, → revient au premier bouton
