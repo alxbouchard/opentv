@@ -94,16 +94,16 @@ html.otvx-tv [data-testid="primaryColumn"] [data-testid="User-Name"] * {
   font-size: inherit !important;
 }
 
-/* focus du POST (↑ ↓) : anneau jaune très visible, jamais confondu avec la sélection de X */
+/* focus du POST (↑ ↓) : anneau vert clair très visible, jamais confondu avec la sélection de X */
 html.otvx-tv article.otvx-focus {
-  outline: 8px solid #ffd400 !important;
+  outline: 8px solid #c1ef85 !important;
   outline-offset: 6px !important;
-  box-shadow: 0 0 0 16px rgba(255, 212, 0, 0.22), 0 18px 60px rgba(0, 0, 0, 0.45) !important;
-  background: rgba(255, 212, 0, 0.08) !important;
+  box-shadow: 0 0 0 14px #31453c, 0 18px 60px rgba(0, 0, 0, 0.45) !important;
+  background: rgba(116, 153, 100, 0.12) !important;
 }
 /* mode actions (→) : le post passe en anneau pointillé, le BOUTON au focus porte un anneau blanc/bleu distinct */
 html.otvx-tv article.otvx-focus[data-otvx-acting] {
-  outline: 6px dashed #ffd400 !important;
+  outline: 6px dashed #c1ef85 !important;
   box-shadow: none !important;
 }
 html.otvx-tv [data-otvx-act] {
@@ -127,13 +127,16 @@ html.otvx-tv article.otvx-focus [role="group"] [data-testid="bookmark"]:not(arti
 html.otvx-tv article.otvx-focus [role="group"] [data-testid="removeBookmark"]:not(article article *)::after {
   margin-left: 10px;
   font: 600 22px/1.2 system-ui, "Noto Sans", sans-serif;
-  color: #e9edf1;
+  color: #f4f1df;
+  background: #253a31;
+  border-radius: .4em;
+  padding: .1em .38em;
   white-space: nowrap;
 }
 html.otvx-tv article.otvx-focus [role="group"] [data-testid="like"]:not(article article *)::after { content: "J'aime"; }
-html.otvx-tv article.otvx-focus [role="group"] [data-testid="unlike"]:not(article article *)::after { content: "Aimé · OK retire"; color: #f91880; }
+html.otvx-tv article.otvx-focus [role="group"] [data-testid="unlike"]:not(article article *)::after { content: "Aimé · OK retire"; color: #ffbddc; }
 html.otvx-tv article.otvx-focus [role="group"] [data-testid="bookmark"]:not(article article *)::after { content: "Enregistrer"; }
-html.otvx-tv article.otvx-focus [role="group"] [data-testid="removeBookmark"]:not(article article *)::after { content: "Enregistré · OK retire"; color: #1d9bf0; }
+html.otvx-tv article.otvx-focus [role="group"] [data-testid="removeBookmark"]:not(article article *)::after { content: "Enregistré · OK retire"; color: #c1ef85; }
 
 /* bandeau d'aide (bas) et message (haut) : textes français, aucune interaction. 0.7.15 : l'aide est une BANDE OPAQUE
  * pleine largeur collée au bas de l'écran (plus une pastille translucide) : aucun texte de post long ne se lit à côté
@@ -155,12 +158,23 @@ html.otvx-tv .otvx-help {
   color: #e9edf1 !important;
   font: 500 22px/1.3 system-ui, "Noto Sans", sans-serif !important;
   text-align: center !important;
-  white-space: nowrap !important;
+  white-space: normal !important;
   pointer-events: none !important;
 }
 /* message propre de X (role=status/alert) sous la bande : la bande s'efface, même boîte (x.js yieldHelp) */
 html.otvx-tv .otvx-help.otvx-help-yield {
   visibility: hidden !important;
+}
+/* Fil salon : repère sur la bande existante. Il disparaît avec elle sous un message de X. */
+html.otvx-tv .otvx-help::before {
+  content: "Fil salon";
+  display: inline-block;
+  margin-inline-end: .85em;
+  padding-inline: .6em;
+  border-radius: 1em;
+  background: #31453c;
+  color: #c1ef85;
+  font-weight: 700;
 }
 html.otvx-tv .otvx-help b {
   color: #ffd400 !important;

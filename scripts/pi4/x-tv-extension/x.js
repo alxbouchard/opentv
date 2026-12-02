@@ -1,7 +1,7 @@
 /* OpenTV X TV Mode — script de contenu de x.com (cadre principal seulement).
  *
  * Fil X lisible à la télécommande, sans API X ni action automatique :
- *  ↑ ↓      post précédent / suivant (anneau jaune, post placé dans la zone libre au-dessus du bandeau d'aide) ;
+ *  ↑ ↓      post précédent / suivant (anneau vert clair, post placé dans la zone libre au-dessus du bandeau d'aide) ;
  *           post plus haut que l'écran : ↑ ↓ le font d'abord défiler (lecture), puis passent au post voisin ; en fin
  *           de liste, défilement pour que X charge la suite (aucun clic) ;
  *  →        (0.7.14) mode « actions » : le focus NATIF du navigateur passe au VRAI bouton J'aime de X du post au focus
@@ -79,6 +79,7 @@
                      ["←", "Partager à Hermit ou Muse"], ["Retour", "Revenir"]];
   const HELP_ACT = [["→", "Bouton suivant"], ["OK", "Activer"], ["←", "Revenir au post"], ["↑ ↓", "Post voisin"],
                     ["Retour", "Revenir"]];
+  const ACTION_HINTS = ["Aimer", "Retirer le J’aime", "Enregistrer", "Retirer le signet"];
   const HELP_POST_V = HELP_POST.map((h) => h[0] === "→" ? ["→", "J'aime / Enregistrer / Son"] : h);
   const HELP_MUTE = (lbl) => HELP_ACT.map((h) => h[0] === "OK" ? ["OK", UNMUTE_RE.test(lbl) ? "Activer le son" : "Couper le son"] : h);
   const HELP_SND = (on) => [["OK", on ? "Couper le son" : "Activer le son"]].concat(HELP_ACT.filter((h) => h[0] !== "OK"));
@@ -205,7 +206,7 @@
     return e;
   }
   function ensureHelp(on) {
-    const mode = on ? (sndEl ? (sndEl.muted ? "snd0" : "snd1") : actEl ? (kindOf(actEl) === 2 ? "m:" + muteLabel(actEl) : "act")
+    const mode = on ? (sndEl ? (sndEl.muted ? "snd0" : "snd1") : actEl ? (kindOf(actEl) === 2 ? "m:" + muteLabel(actEl) : "act:" + ACTION_TESTIDS.indexOf(actEl.getAttribute("data-testid")))
       : soundTarget(focused) ? "postv" : "post") : "";
     if (on && (!help || !help.isConnected)) {
       help = el("div", "otvx-help");
@@ -219,7 +220,8 @@
     if (!help || helpMode === mode) { return; }
     helpMode = mode;
     help.textContent = "";
-    (mode === "act" ? HELP_ACT : mode === "postv" ? HELP_POST_V : mode === "post" ? HELP_POST :
+    (mode.startsWith("act:") ? HELP_ACT.map((h) => h[0] === "OK" ? ["OK", ACTION_HINTS[Number(mode.slice(4))] || "Vérifier le bouton"] : h)
+      : mode === "postv" ? HELP_POST_V : mode === "post" ? HELP_POST :
       mode.startsWith("m:") ? HELP_MUTE(mode.slice(2)) : HELP_SND(mode === "snd1"))
       .forEach((h, i) => {
       if (i) { help.appendChild(document.createTextNode(" · ")); }

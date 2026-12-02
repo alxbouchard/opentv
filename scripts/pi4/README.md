@@ -1707,6 +1707,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.7.28 — Fil salon sur la page de X.** ↑ ↓ choisissent la carte au cadre vert ; → vise un bouton natif. L’aide nomme le geste proposé par le bouton affiché (Aimer, Enregistrer ou retirer), pas un résultat de compte. La vidéo et le Retour restent natifs au mode X. La démo `labs/x-salon` n’est ni chargée ni connectée au compte.
+
 **0.7.27 — Messages de X.** Si X affiche un message en bas de l’écran, l’aide OpenTV lui laisse la place, puis revient. OpenTV ne lit pas le texte du message et ne répète pas ton action. Cette mise à jour ne change pas la façon dont X enregistre les J’aime ou les signets.
 
 **J’aime / Enregistrer — diagnostic 0.7.26.** Le contour indique seulement le bouton sélectionné. Après un OK, OpenTV distingue l’absence de clic natif d’un état qui n’a pas changé à l’écran après 1,5 seconde. Une page peut traiter OK autrement qu’avec un clic natif. Ces messages ne disent pas si X a sauvegardé l’action sur le compte ; OpenTV ne retente jamais l’action à ta place.
