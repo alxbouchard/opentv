@@ -240,6 +240,23 @@
     toastTimer = setTimeout(() => { if (toastEl) { toastEl.hidden = true; } }, TOAST_MS);
   }
 
+  // ---- message PROPRE de X (role=status/alert, toast) rendu sous le bandeau d'aide : l'aide s'efface (visibility, même
+  // boîte : bottomLimit inchangé, aucun défilement) tant que le message la croise. Géométrie seulement, jamais son
+  // texte ; aucun nouveau message OpenTV ; J'aime / Enregistrer / OK inchangés. Ne dit rien de l'état du compte.
+  const PAGE_MSG_SEL = '[role="status"], [role="alert"], [data-testid="toast"]';
+  function yieldHelp() {
+    if (!help || !help.isConnected) { return; }
+    const h = help.getBoundingClientRect();
+    const hit = Array.prototype.some.call(document.querySelectorAll(PAGE_MSG_SEL), (m) => {
+      if (m.closest(".otvx-help, .otvx-toast, .otvx-empty, .otvx-login-help, " + POST_SEL)) { return false; }
+      const r = m.getBoundingClientRect();
+      return r.width >= 24 && r.height >= 16 && r.left < h.right && r.right > h.left && r.top < h.bottom &&
+        r.bottom > h.top && (typeof m.checkVisibility !== "function" ||
+        m.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    });
+    help.classList.toggle("otvx-help-yield", hit);
+  }
+
   // ---- placement : zone libre = sous l'en-tête de X, au-dessus du bandeau d'aide (jamais un focus caché dessous)
   function bottomLimit() {
     const h = help && help.isConnected ? help.getBoundingClientRect() : null;
@@ -688,6 +705,7 @@
       toast(MSG_STALE);
     }
     ensureHelp(on && !dialogOpen() && (!NAV || NAV.feedReady()));
+    yieldHelp();
   }
   const observer = new MutationObserver((records) => {
     if (records.length && records.every((r) => r.type === "characterData"
@@ -699,6 +717,9 @@
     attributeFilter: ["hidden", "inert", "aria-hidden", "aria-busy", "data-testid", "role", "style", "class",
                     "aria-label"] });
   window.addEventListener("keydown", onKey, true);
+  // message de X glissé par animation/transition CSS (aucune mutation DOM) : géométrie relue à la fin du mouvement
+  document.addEventListener("animationend", yieldHelp, true);
+  document.addEventListener("transitionend", yieldHelp, true);
   // libellé de l'aide = état « muted » COURANT de la vidéo choisie (X peut le changer lui-même) ; lecture seule
   document.addEventListener("volumechange", (e) => { if (sndEl && e.target === sndEl) { ensureHelp(!!help); } }, true);
   // A site keydown handler can recycle the cell AFTER our capture and BEFORE Chromium's

@@ -61,6 +61,7 @@ PAGE_CHROME = tuple("html.otvx-tv " + s + ":not(article *)" for s in (
     '[data-testid="primaryColumn"] [data-testid="toolBar"]',
     '[data-testid="primaryColumn"] [data-testid="tweetTextarea_0_label"]'))
 OWN_UI_HIDDEN = ("html.otvx-tv .otvx-toast[hidden]",)
+OWN_UI_YIELD = "html.otvx-tv .otvx-help.otvx-help-yield"   # test_x_popup : même boîte, jamais une interface de X
 ALL_HIDDEN = PAGE_CHROME + HIDDEN_CONTROLS + OWN_UI_HIDDEN
 # enveloppes et ancêtres possibles d'un média ou du fil : jamais nommés par un masquage, nulle part
 NEVER_HIDDEN_TOKENS = ("placementTracking", "cellInnerDiv", "tweetPhoto", "videoPlayer", "videoComponent", "card.",
@@ -125,6 +126,9 @@ class TestFeedStatic(unittest.TestCase):
                     self.assertRegex(s, r'\[role="group"\] (:is\()?\[data-testid="(like|unlike|bookmark|removeBookmark)"\]')
                 for media in ("video", "videoPlayer", "videoComponent", "tweetPhoto", "img", "card"):
                     self.assertNotRegex(s, r"\b%s\b" % media, s)   # aucun média ciblé, nulle part
+                if s == OWN_UI_YIELD:   # seule exception : la bande d'aide OpenTV elle-même, sous un message de X
+                    self.assertEqual(body.strip(), "visibility: hidden !important;")
+                    continue
                 for kw in ("visibility", "opacity: 0", "height: 0", "max-height", "clip", "content-visibility"):
                     self.assertNotIn(kw, body.replace("visibility: visible", ""), (kw, s))   # aucun autre masquage
         self.assertEqual(tuple(hides), ALL_HIDDEN)                   # liste EXACTE de tous les masquages

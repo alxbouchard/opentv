@@ -158,6 +158,10 @@ html.otvx-tv .otvx-help {
   white-space: nowrap !important;
   pointer-events: none !important;
 }
+/* message propre de X (role=status/alert) sous la bande : la bande s'efface, même boîte (x.js yieldHelp) */
+html.otvx-tv .otvx-help.otvx-help-yield {
+  visibility: hidden !important;
+}
 html.otvx-tv .otvx-help b {
   color: #ffd400 !important;
   font-weight: 700 !important;
