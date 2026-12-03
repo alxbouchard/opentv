@@ -1,0 +1,833 @@
+{
+ "card": "Dummy",
+ "chromium": "156.0.8078.114",
+ "runs": [
+  {
+   "test": "hold",
+   "kind": "mute",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 44.23810900000001,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 7.528797999999824,
+   "releasedAfterMs": 15058,
+   "after": {
+    "muted": true,
+    "paused": false,
+    "hasSrc": true,
+    "state": {
+     "selected": "a",
+     "target": "a",
+     "why": "override",
+     "audible": false,
+     "override": true,
+     "exited": false
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "pause",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 41.41439199999877,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 4.214718999999604,
+   "releasedAfterMs": 15054,
+   "after": {
+    "muted": false,
+    "paused": true,
+    "hasSrc": true,
+    "state": {
+     "selected": "a",
+     "target": "a",
+     "why": "audible",
+     "audible": false,
+     "override": false,
+     "exited": false
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "navigate",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 60.241557000001194,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 42.1891900000046,
+   "releasedAfterMs": 5034,
+   "after": null
+  },
+  {
+   "test": "hold",
+   "kind": "exit",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 60.602121000003535,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 7.948407999996562,
+   "releasedAfterMs": 5014,
+   "after": {
+    "muted": true,
+    "paused": true,
+    "hasSrc": false,
+    "state": {
+     "selected": null,
+     "target": null,
+     "why": "exited",
+     "audible": false,
+     "override": false,
+     "exited": true
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "mute",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "policy",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 87.89018199999555,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 4.633203000004869,
+   "releasedAfterMs": 15014,
+   "after": {
+    "muted": true,
+    "paused": false,
+    "hasSrc": true,
+    "state": {
+     "selected": "a",
+     "target": "a",
+     "why": "override",
+     "audible": false,
+     "override": true,
+     "exited": false
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "pause",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 41.92534099999466,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 4.648037000006298,
+   "releasedAfterMs": 15050,
+   "after": {
+    "muted": false,
+    "paused": true,
+    "hasSrc": true,
+    "state": {
+     "selected": "a",
+     "target": "a",
+     "why": "audible",
+     "audible": false,
+     "override": false,
+     "exited": false
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "navigate",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 82.91045799999847,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 41.96484300000884,
+   "releasedAfterMs": 5072,
+   "after": null
+  },
+  {
+   "test": "hold",
+   "kind": "exit",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 82.48072300000058,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 8.75983300000371,
+   "releasedAfterMs": 5014,
+   "after": {
+    "muted": true,
+    "paused": true,
+    "hasSrc": false,
+    "state": {
+     "selected": null,
+     "target": null,
+     "why": "exited",
+     "audible": false,
+     "override": false,
+     "exited": true
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "mute",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 61.71706399999675,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 3.0203120000078343,
+   "releasedAfterMs": 15005,
+   "after": {
+    "muted": true,
+    "paused": false,
+    "hasSrc": true,
+    "state": {
+     "selected": "a",
+     "target": "a",
+     "why": "override",
+     "audible": false,
+     "override": true,
+     "exited": false
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "pause",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 20.8474969999952,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 5.383040999993682,
+   "releasedAfterMs": 15009,
+   "after": {
+    "muted": false,
+    "paused": true,
+    "hasSrc": true,
+    "state": {
+     "selected": "a",
+     "target": "a",
+     "why": "audible",
+     "audible": false,
+     "override": false,
+     "exited": false
+    }
+   }
+  },
+  {
+   "test": "hold",
+   "kind": "navigate",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 42.081976000001305,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 38.837441999989096,
+   "releasedAfterMs": 5063,
+   "after": null
+  },
+  {
+   "test": "hold",
+   "kind": "exit",
+   "preGesture": {
+    "pcm": "closed",
+    "st": {
+     "muted": true,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "paused",
+      "audible": false,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "openMs": 81.51141300000018,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "actMs": 9.2581979999959,
+   "releasedAfterMs": 5028,
+   "after": {
+    "muted": true,
+    "paused": true,
+    "hasSrc": false,
+    "state": {
+     "selected": null,
+     "target": null,
+     "why": "exited",
+     "audible": false,
+     "override": false,
+     "exited": true
+    }
+   }
+  },
+  {
+   "test": "contention",
+   "mode": "exit",
+   "deadline": null,
+   "openMs": 62.30809999999474,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "playerImmediate": {
+    "code": 1,
+    "ms": 6,
+    "out": "",
+    "err": "aplay: main:850: audio open error: Device or resource busy"
+   }
+  },
+  {
+   "test": "contention",
+   "mode": "exit",
+   "deadline": 8,
+   "openMs": 40.98224099999061,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "wait": {
+    "code": 0,
+    "ms": 5039,
+    "out": "{\"card\": \"Dummy\", \"outcome\": \"free\", \"owners\": [], \"polls\": 96, \"reason\": \"closed\", \"waited_s\": 4.987}",
+    "err": ""
+   },
+   "player": {
+    "code": 0,
+    "ms": 1035,
+    "out": "",
+    "err": ""
+   }
+  },
+  {
+   "test": "contention",
+   "mode": "exit",
+   "deadline": 8,
+   "openMs": 40.29403199997614,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "wait": {
+    "code": 0,
+    "ms": 5053,
+    "out": "{\"card\": \"Dummy\", \"outcome\": \"free\", \"owners\": [], \"polls\": 96, \"reason\": \"closed\", \"waited_s\": 5.005}",
+    "err": ""
+   },
+   "player": {
+    "code": 0,
+    "ms": 1034,
+    "out": "",
+    "err": ""
+   }
+  },
+  {
+   "test": "contention",
+   "mode": "exit",
+   "deadline": 8,
+   "openMs": 82.82770300001721,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "wait": {
+    "code": 0,
+    "ms": 5014,
+    "out": "{\"card\": \"Dummy\", \"outcome\": \"free\", \"owners\": [], \"polls\": 95, \"reason\": \"closed\", \"waited_s\": 4.967}",
+    "err": ""
+   },
+   "player": {
+    "code": 0,
+    "ms": 1035,
+    "out": "",
+    "err": ""
+   }
+  },
+  {
+   "test": "contention",
+   "mode": "mute",
+   "deadline": 1,
+   "openMs": 40.79810499999439,
+   "during": {
+    "pcm": "RUNNING",
+    "owner": {
+     "comm": "chromium",
+     "audioService": true
+    },
+    "st": {
+     "muted": false,
+     "paused": false,
+     "hasSrc": true,
+     "state": {
+      "selected": "a",
+      "target": "a",
+      "why": "audible",
+      "audible": true,
+      "override": false,
+      "exited": false
+     }
+    }
+   },
+   "wait": {
+    "code": 75,
+    "ms": 1045,
+    "out": "{\"card\": \"Dummy\", \"outcome\": \"busy\", \"owners\": [{\"comm\": \"chromium\", \"pid\": 2284}], \"polls\": 21, \"reason\": \"held\", \"waited_s\": 1.002}",
+    "err": ""
+   },
+   "player": null
+  },
+  {
+   "test": "unavailable",
+   "wait": {
+    "code": 69,
+    "ms": 16,
+    "out": "{\"card\": \"Missing\", \"outcome\": \"unavailable\", \"owners\": [], \"polls\": 1, \"reason\": \"card_missing\", \"waited_s\": 0.0}",
+    "err": ""
+   }
+  }
+ ],
+ "idle": {
+  "pcm": "closed"
+ }
+}

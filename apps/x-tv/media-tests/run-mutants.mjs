@@ -1,0 +1,68 @@
+// Mutants de media.mjs : chaque garde doit être porteuse. Chaque mutant est écrit dans un dossier temporaire et la
+// suite Node (media.test.mjs) est rejouée dessus ; elle DOIT échouer. Avec --browser, les mutants marqués `browser`
+// sont aussi rejoués dans le vrai Chromium (browser.test.mjs), qui doit échouer lui aussi.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.join(HERE, "..", "web", "media.mjs");
+const original = fs.readFileSync(SRC, "utf8");
+
+const MUTANTS = [
+  ["bascule : précédente jamais coupée", "if (cur && (!d.track || cur.el !== f.video || cur.post !== selected)) { release(d.why); cut = true; }", "if (false) { cut = true; }", true],
+  ["bascule : faits non relus après la coupure", "if (cut) { f = facts(); d = decide(f); }", "", false],
+  ["politique : activation ignorée", 'if (!f.activated) { return { why: "policy"', 'if (false) { return { why: "policy"', false],
+  ["geste manuel : choix ignoré par decide", 'if (f.override) { return { why: "override"', 'if (false) { return { why: "override"', true],
+  ["arrêt : vidéo en pause démutée", 'if (f.paused) { return { why: "paused"', 'if (false) { return { why: "paused"', true],
+  ["ambiguïté : plusieurs vidéos propres admises", "if (f.own !== 1) {\n    return", "if (f.own < 1) {\n    return", false],
+  ["citation : vidéo citée traitée comme propre", 'if (m.role === "own") { own.push(el); }', "own.push(el);", true],
+  ["geste manuel extérieur non retenu", 'if (t.muted && cur.on) { cur.on = false; managed.delete(t); remember(cur.post);', 'if (t.muted && cur.on) { cur.on = false; managed.delete(t);', true],
+  ["course : coupure manuelle avant départ oubliée", "if (c.on && c.el.muted) { remember(c.post);", "if (c.on && c.el.muted) { (c.post);", false],
+  ["politique : pas de re-coupure si Chromium met en pause", "if (v.paused) {\n        cur.on = false;", "if (false) {\n        cur.on = false;", false],
+  ["politique : geste réel ne réarme pas", "for (const el of reg.keys()) { policyPaused.delete(el); }", "", false],
+  ["visibilité : seuil ignoré", "f.visible >= VISIBLE_MIN", "f.visible >= 0", false],
+  ["autre son : refus ignoré", 'if (f.foreign) { return { why: "foreign"', 'if (false) { return { why: "foreign"', false],
+  ["page masquée ignorée", "if (f.hidden || f.blocked) {", "if (f.blocked) {", false],
+  ["modale ignorée", "if (f.hidden || f.blocked) {", "if (f.hidden) {", false],
+  ["recyclage : re-déclaration ne coupe pas", 'if (prev && (prev.post !== post || prev.role !== role) && cur && cur.el === el) { release("re-registered"); }', "", false],
+  ["pagehide sans effet", 'release("pagehide");', "", false],
+  ["bouton son : choix non retenu", "if (muted) { cur.on = false; managed.delete(v); remember(selected);", "if (muted) { cur.on = false; managed.delete(v);", true],
+  ["sortie : écouteurs laissés", "for (const [t, n, fn, o] of listeners) { t.removeEventListener(n, fn, o); }", "", false],
+  ["sortie Regarder : vidéos non déchargées", 'el.removeAttribute("src");', "", true],
+  // node seulement : dans un vrai navigateur, load() met déjà l'élément en pause (mutant équivalent, mesuré)
+  ["sortie Regarder : pas de pause", "try { el.pause(); } catch (e) { /* déjà arrêtée */ }", "", false],
+  ["sortie : son laissé actif", "if (!el.muted) { setMuted(el, true); muted += 1; }", "", true],
+  ["force la lecture", "setMuted(v, false);\n      cur.on = true;", "setMuted(v, false); v.play();\n      cur.on = true;", false],
+];
+
+const browser = process.argv.includes("--browser");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "otvx-mut-"));
+let bad = 0;
+try {
+  const base = spawnSync(process.execPath, ["--test", path.join(HERE, "media.test.mjs")], { encoding: "utf8" });
+  if (base.status !== 0) { console.log("ÉCHEC : la suite échoue sur l'original"); process.exit(2); }
+  for (const [name, from, to, inBrowser] of MUTANTS) {
+    const n = original.split(from).length - 1;
+    if (n !== 1) { console.log(`MUTANT INVALIDE (${n} occurrences) : ${name}`); bad += 1; continue; }
+    const f = path.join(dir, "media.mjs");
+    fs.writeFileSync(f, original.replace(from, to));
+    const env = { ...process.env, MEDIA_MODULE: f };
+    const r = spawnSync(process.execPath, ["--test", path.join(HERE, "media.test.mjs")], { encoding: "utf8", env });
+    let line = `${r.status !== 0 ? "tué " : "SURVIT"} node    : ${name}`;
+    if (r.status === 0) { bad += 1; }
+    if (browser && inBrowser) {
+      const b = spawnSync(process.execPath, ["--test", path.join(HERE, "browser.test.mjs")], { encoding: "utf8", env, timeout: 180000 });
+      const skipped = /# skipped 1|ℹ skipped 1/.test(b.stdout);
+      line += ` | navigateur : ${skipped ? "SAUTÉ" : b.status !== 0 ? "tué" : "SURVIT"}`;
+      if (b.status === 0 || skipped) { bad += 1; }
+    }
+    console.log(line);
+  }
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+console.log(bad ? `${bad} mutant(s) non tué(s) ou invalide(s)` : `tous les mutants tués (${MUTANTS.length})`);
+process.exit(bad ? 1 : 0);

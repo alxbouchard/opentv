@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- Fixture du banc audio (apps/x-tv/audio/bench) : UN post, UNE vidéo de tonalité synthétique, lue DIRECTEMENT par
+     l'élément (aucun WebAudio) pour que Chromium ouvre sa vraie sortie ALSA. Jamais livrée. -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>bench</title>
+<style>html,body{margin:0;background:#000}video{width:640px;height:360px;display:block;margin:100px}</style></head>
+<body>
+<video id="v" src="/tone/440.wav" autoplay muted loop playsinline></video>
+<script type="module">
+import { createMediaController } from "/web/media.mjs";
+const v = document.getElementById("v");
+const media = createMediaController();
+media.register("a", v, "own");
+media.select("a");
+const T = (window.__t = { ready: true, exit: null, toggle: null });
+T.st = () => ({ muted: v.muted, paused: v.paused, hasSrc: v.hasAttribute("src"), state: media.state() });
+addEventListener("keydown", (e) => {
+  if (!e.isTrusted) { return; }
+  if (e.key === "m") { T.toggle = media.toggleSound(); }            // sourdine sur place (bouton son de l'UI)
+  else if (e.key === "p") { v.pause(); }                            // pause sur place (geste de l'utilisateur)
+  else if (e.key === "x") { T.exit = media.exit({ handoff: true }); } // sortie vers Regarder
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+/* OpenTV X living-room client, designed for 1920×1080 viewed from the sofa. */
+:root {
+  --bg: #0a0c10;
+  --card: #151a21;
+  --card-sel: #1c2430;
+  --line: #2a3340;
+  --text: #eef2f6;
+  --muted: #9aa6b4;
+  --accent: #4fb0ff;
+  --focus: #ffffff;
+  --ok: #57d68d;
+  --warn: #ffc35a;
+  --bad: #ff7a7a;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 32px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+:focus { outline: none; }
+.otx-root, .otx { position: relative; height: 100vh; }
+.otx-boot { margin: 40vh auto; text-align: center; color: var(--muted); }
+.otx-boot-error { max-width: 1400px; color: var(--bad); }
+
+.otx-head { position: absolute; inset: 0 0 auto 0; height: 112px; display: flex; align-items: center; gap: 32px; padding: 0 96px; z-index: 2;
+  background: linear-gradient(var(--bg) 70%, transparent); }
+.otx-title { margin: 0; font-size: 56px; font-weight: 800; letter-spacing: -1px; }
+.otx-badge { padding: 6px 18px; border-radius: 999px; font-size: 24px; background: #223040; color: var(--muted); }
+.otx-badge[data-badge="demo"] { background: var(--warn); color: #1a1200; font-weight: 700; }
+.otx-refresh { margin-left: auto; padding: 10px 24px; border-radius: 14px; font-size: 26px; color: var(--muted); border: 3px solid transparent; }
+
+.otx-feed { position: absolute; inset: 112px 0 96px 0; overflow: hidden; }
+.otx-lane { width: 1180px; margin: 0 auto; padding-bottom: 60vh; }
+.otx-post { margin: 0 0 28px; padding: 32px 40px; border-radius: 28px; background: var(--card); border: 4px solid transparent; opacity: .55; }
+.otx-post.is-selected { opacity: 1; background: var(--card-sel); border-color: var(--accent); }
+.otx-post .otx-text { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.otx-author { font-weight: 700; color: var(--accent); font-size: 30px; }
+.otx-text { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.otx-quote { margin: 18px 0 0; padding: 16px 24px; border-left: 6px solid var(--line); border-radius: 12px; background: #10141a; font-size: 28px; color: var(--muted); }
+.otx-quote .otx-author { color: var(--muted); font-size: 26px; }
+.otx-quote-tag { font-size: 20px; text-transform: uppercase; letter-spacing: 1px; color: #6f7b89; }
+.otx-media-box { position: relative; width: 560px; height: 315px; margin-top: 16px; border-radius: 16px; background: #000; overflow: hidden;
+  display: flex; align-items: center; justify-content: center; }
+.otx-media-box.is-refused { height: auto; min-height: 72px; background: #22303f; }
+.otx-media-box .otx-video { width: 100%; height: 100%; }
+.otx-media-state { position: absolute; left: 12px; bottom: 12px; padding: 4px 14px; border-radius: 10px; background: rgba(0,0,0,.72); font-size: 22px; color: var(--text); }
+.otx-media-state:empty { display: none; }
+
+.otx-row { display: flex; gap: 20px; margin-top: 22px; }
+.otx-btn { display: inline-flex; align-items: center; gap: 12px; min-height: 72px; padding: 0 30px; border-radius: 18px;
+  background: #222a35; border: 4px solid transparent; font-size: 28px; font-weight: 600; }
+.otx-post:not(.is-selected) .otx-actions, .otx-post:not(.is-selected) .otx-note { display: none; }
+.otx-icon { font-size: 34px; min-width: 34px; text-align: center; }
+.otx-btn[data-state="on"] .otx-icon { color: var(--bad); }
+.otx-btn[data-kind="bookmark"][data-state="on"] .otx-icon { color: var(--warn); }
+.otx-btn[data-state="unknown"] { color: var(--muted); border-style: dashed; border-color: #556070; }
+.otx-btn[data-state="pending"] { color: var(--warn); }
+.otx-btn[data-state="disabled"] { color: #6f7b89; background: #181d24; text-decoration: line-through; text-decoration-thickness: 2px; }
+.otx-btn[data-state="disabled"] .otx-icon { text-decoration: none; }
+.is-focus { border-color: var(--focus) !important; border-style: solid !important; box-shadow: 0 0 0 6px rgba(79,176,255,.45); transform: scale(1.04); }
+.otx-note { min-height: 38px; margin: 14px 0 0; font-size: 26px; color: var(--warn); }
+
+.otx-status { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; }
+.otx-status-msg { max-width: 1200px; text-align: center; font-size: 40px; margin: 0; }
+.otx[data-screen="error"] .otx-status-msg { color: var(--bad); }
+
+.otx-detail { position: absolute; inset: 0; z-index: 3; padding: 72px 96px 120px; background: var(--bg); display: flex; flex-direction: column; }
+.otx-detail-body { flex: 1; display: flex; gap: 56px; min-height: 0; }
+.otx-detail-text { flex: 1; overflow: hidden; font-size: 38px; }
+.otx-detail-text .otx-author { font-size: 36px; }
+.otx-media-slot { flex: 0 0 960px; height: 540px; border-radius: 20px; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.otx-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.otx-media-msg { color: var(--muted); }
+
+.otx-exit { position: absolute; inset: 0; z-index: 5; background: rgba(5,7,10,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.otx-exit .otx-row { margin-top: 40px; }
+.otx-exit-q { font-size: 48px; font-weight: 700; margin: 0; }
+.otx-danger.is-focus { background: #5a2020; }
+
+.otx-help { position: absolute; inset: auto 0 0 0; height: 96px; z-index: 6; display: flex; align-items: center; padding: 0 96px;
+  background: #11161d; border-top: 2px solid var(--line); color: var(--muted); font-size: 28px; }
