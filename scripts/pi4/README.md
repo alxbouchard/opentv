@@ -1109,9 +1109,7 @@ L'acquittement existant `playback_home` (inchangé : unique, même `seq`, `ack_m
 configuration ou feuille, `invalid` valeur hors liste) et `path` (`launch` page qui a lancé la lecture, `resume` page
 rechargée pendant la lecture, `late` page arrivée après la fin). Une seule observation `playback_home_after` (`view`)
 suit 3 s plus tard par la même route (`{seq, after}` : jamais un acquittement ; annulée par une nouvelle lecture).
-Lecture : `same_item` → `same_item` = retour correct ; `same_item` → `home` = fiche rendue puis fermée après le retour
-(p. ex. nouvel appui Retour/Quitter au-delà de la garde de 600 ms) ; `home` avec `resume`/`late` = page /tv rechargée
-pendant la lecture ; `home` avec `launch` = carte d'origine non retrouvée au repeint ; sans `view` = page ancienne.
+Lecture : `same_item` → `same_item` = la page montre la même fiche aux deux mesures, pas une preuve de ce que montre la sortie HDMI entre elles. `same_item` → `home` = la fiche n’est plus ouverte au second relevé ; cela n’établit pas quelle touche ou action l’a fermée. `home` avec `resume`/`late` = la page a repris une séance ou traité sa fin sans contexte local ; à recouper avec les chargements de `/tv`. `home` avec `launch` = accueil affiché malgré un contexte de lecture local. Sans second relevé, la suite est inconnue.
 Ni titre, ni identifiant, ni URL, ni touche. `journalctl -u opentv -o cat | grep -E '"playback_(state|home)'`.
 
 Architecture (aucune modification du kiosque /tv, jamais arrêté) :
