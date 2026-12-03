@@ -6,9 +6,10 @@
  *    seulement sur une touche réelle) ; avant toute sélection de ce document : le premier post visible (celui que le
  *    premier ↓ choisira). Le mode actions (→ J'aime / Enregistrer / bouton son) garde le même post courant.
  *  - Vidéo courante = l'UNIQUE <video> propre du post (jamais celle d'un post cité), rendue, au moins à moitié dans
- *    l'écran. Zéro ou plusieurs : rien (aucun choix au rang). Arrivée tardive (X charge le lecteur après la
- *    sélection) ou lecteur remplacé dans le MÊME post : réévaluée. Post recyclé par X (permalien changé sous
- *    l'anneau), fenêtre modale, page masquée, vidéo hors écran : refus, et la vidéo gérée est re-coupée.
+ *    l'écran (plus haute que l'écran : en couvrant au moins la moitié). Zéro ou plusieurs : rien (aucun choix au
+ *    rang). Arrivée tardive (X charge le lecteur après la sélection) ou lecteur remplacé dans le MÊME post :
+ *    réévaluée. Post recyclé par X (permalien changé sous l'anneau), fenêtre modale, page masquée, vidéo hors
+ *    écran : refus, et la vidéo gérée est re-coupée.
  *  - Seule écriture : « muted » de CETTE vidéo. Jamais play(), pause(), volume, clic, événement forgé, API de compte,
  *    drapeau ni réglage global. Vidéo en pause : préparée (son actif) sans être lancée.
  *  - Politique de lecture automatique de Chromium respectée, jamais contournée : le son n'est activé que si le
@@ -86,11 +87,14 @@
     const mine = all.filter((v) => !quotedMedia(post, v));
     return { mine: mine, cited: all.length > mine.length || post.querySelectorAll(POST_SEL + " video").length > 0 };
   }
+  // part visible de ce que l'écran PEUT montrer de la vidéo : une vidéo plus haute (ou large) que l'écran — portrait
+  // 9:16 dans la colonne élargie — est rapportée à l'écran, sinon elle n'atteindrait jamais la moitié (aucun son)
   function visibleFraction(el) {
     const r = el.getBoundingClientRect();
     const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
     const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
-    return r.width > 0 && r.height > 0 && w > 0 && h > 0 ? (w * h) / (r.width * r.height) : 0;
+    const fit = Math.min(r.width, innerWidth) * Math.min(r.height, innerHeight);
+    return r.width > 0 && r.height > 0 && w > 0 && h > 0 && fit > 0 ? (w * h) / fit : 0;
   }
   function posts(col) {
     return Array.from(col.querySelectorAll(POST_SEL)).filter(topLevel).slice(0, POSTS_MAX)

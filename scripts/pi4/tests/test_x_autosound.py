@@ -146,9 +146,8 @@ class TestAutoSoundGate(unittest.TestCase):
                 self.assertFalse(res[case], (name, res))
 
 
-@unittest.skipUnless(NODE and os.environ.get("OPENTV_TEST_PLAYWRIGHT") and full_chrome(),
-                     "bout en bout : OPENTV_TEST_PLAYWRIGHT + OPENTV_TEST_CHROME_FULL (Chromium complet) + node")
-class TestAutoSoundEndToEnd(unittest.TestCase):
+class _AutoSoundBench(unittest.TestCase):
+    """Extension installée en racine de test (aucun cas ici) ; partagé par les classes bout en bout."""
     @classmethod
     def setUpClass(cls):
         cls.root = tempfile.mkdtemp(prefix="otvxautosnd", dir="/tmp")
@@ -162,14 +161,6 @@ class TestAutoSoundEndToEnd(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.root, True)
 
-    def run_e2e(self, ext, label, shots=True):
-        cfg = {"chrome": full_chrome(), "ext": ext, "ext_id": xcontext.EXTENSION_ID, "label": label,
-               "shots": self.shots if shots else "", "video_dir": SOUND_DIR}
-        p = subprocess.run([NODE, E2E, os.environ["OPENTV_TEST_PLAYWRIGHT"], json.dumps(cfg)], capture_output=True,
-                           timeout=300)
-        self.assertEqual(p.returncode, 0, p.stdout.decode()[-3000:] + p.stderr.decode()[-3000:])
-        return json.loads(p.stdout.decode().strip().splitlines()[-1])
-
     def ext_with(self, label, files):
         d = tempfile.mkdtemp(prefix="otvxas" + label, dir="/tmp")
         self.addCleanup(shutil.rmtree, d, True)
@@ -179,6 +170,18 @@ class TestAutoSoundEndToEnd(unittest.TestCase):
             with open(os.path.join(ext, name), "wb") as f:
                 f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
         return ext
+
+
+@unittest.skipUnless(NODE and os.environ.get("OPENTV_TEST_PLAYWRIGHT") and full_chrome(),
+                     "bout en bout : OPENTV_TEST_PLAYWRIGHT + OPENTV_TEST_CHROME_FULL (Chromium complet) + node")
+class TestAutoSoundEndToEnd(_AutoSoundBench):
+    def run_e2e(self, ext, label, shots=True):
+        cfg = {"chrome": full_chrome(), "ext": ext, "ext_id": xcontext.EXTENSION_ID, "label": label,
+               "shots": self.shots if shots else "", "video_dir": SOUND_DIR}
+        p = subprocess.run([NODE, E2E, os.environ["OPENTV_TEST_PLAYWRIGHT"], json.dumps(cfg)], capture_output=True,
+                           timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout.decode()[-3000:] + p.stderr.decode()[-3000:])
+        return json.loads(p.stdout.decode().strip().splitlines()[-1])
 
     def check(self, r):
         """Contrat du son automatique ; renvoie la liste des écarts (vide = conforme)."""
@@ -307,6 +310,77 @@ class TestAutoSoundEndToEnd(unittest.TestCase):
                     b1 = r["s"]["initial"]["vids"]["b1"]
                     print("\n[no_policy] b1 sans geste :", json.dumps(b1), "démarrée :", r["s"]["b1_started"])
                     self.assertTrue(b1["paused"], b1)
+
+
+@unittest.skipUnless(NODE and os.environ.get("OPENTV_TEST_PLAYWRIGHT") and full_chrome(),
+                     "bout en bout : OPENTV_TEST_PLAYWRIGHT + OPENTV_TEST_CHROME_FULL (Chromium complet) + node")
+class TestAutoSoundTallVideo(_AutoSoundBench):
+    """Vidéo PORTRAIT plus haute que l'écran (cadre 9:16 proportionnel à la largeur de la colonne élargie, hypothèse
+    du banc média) : 0.7.28 (51c6057) exige la moitié de la VIDÉO à l'écran, impossible au-delà de 2160 px -> le post
+    choisi joue sans son, même en défilant dedans. Contraste unique : témoin installé négatif, candidat positif.
+    Limite : la géométrie réelle des vidéos verticales de X dans la colonne élargie n'est pas mesurée ici."""
+    TALL_E2E = os.path.join(PI4, "tests", "e2e_x_autosound_tall.js")
+    INSTALLED = "51c60578bfb1d61f67a597dad87287af730c67be"   # 0.7.28
+
+    def run_tall(self, ext, label):
+        cfg = {"chrome": full_chrome(), "ext": ext, "ext_id": xcontext.EXTENSION_ID, "label": label,
+               "video_dir": SOUND_DIR}
+        p = subprocess.run([NODE, self.TALL_E2E, os.environ["OPENTV_TEST_PLAYWRIGHT"], json.dumps(cfg)],
+                           capture_output=True, timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout.decode()[-3000:] + p.stderr.decode()[-3000:])
+        return json.loads(p.stdout.decode().strip().splitlines()[-1])
+
+    def check_tall(self, r):
+        bad = []
+
+        def want(cond, what):
+            if not cond:
+                bad.append(what)
+        on = lambda st, i: st["vids"][i]["muted"] is False and st["vids"][i]["paused"] is False
+        off = lambda st, i: st["vids"][i]["muted"] is True
+        ini, steps = r["initial"], r["steps"]
+        want(ini["activated"] is False and ini["audible"] == 0 and
+             all(v["muted"] and not v["paused"] and not v["err"] for v in ini["vids"].values()),
+             "sans geste : tout muet, tout joue")
+        want(ini["vids"]["p"]["height"] > 2 * 1080 and ini["vids"]["q"]["height"] > 2 * 1080,
+             "précondition : vidéos portrait plus de deux fois plus hautes que l'écran")
+        by = lambda pid: [s for s in steps if s["post"] == pid]
+        a, p, q, z = by("a"), by("p"), by("q"), by("z")
+        want(len(a) == 1 and on(a[0], "a") and a[0]["rms"]["a"] >= AUDIBLE, "court a : son au premier ↓")
+        want(bool(p) and off(p[0], "a") and a and a[0]["rms"]["a"] >= AUDIBLE and p[0]["rms"]["a"] <= SILENT,
+             "a re-coupé en passant à p")
+        want(bool(p) and all(on(s, "p") and s["rms"]["p"] >= AUDIBLE for s in p),
+             "portrait p : son dès le choix et en lisant")
+        want(bool(q) and q[0]["vids"]["q"]["screen"] < 0.5 and off(q[0], "q") and q[0]["rms"]["q"] <= SILENT and
+             off(q[0], "p"), "portrait q : moins de la moitié de l'écran au choix -> muet (garde hors écran)")
+        later = [s for s in q[1:] if s["vids"]["q"]["screen"] >= 0.5]
+        want(bool(later) and all(on(s, "q") and s["rms"]["q"] >= AUDIBLE for s in later),
+             "portrait q : son une fois la moitié de l'écran couverte")
+        want(len(z) == 1 and z[0]["audible"] == 0 and all(v["muted"] for v in z[0]["vids"].values()),
+             "fin du fil : tout muet")
+        want(r["max_audible"] <= 1 and all(s["audible"] <= 1 for s in steps), "jamais deux sons")
+        want(all(not v["paused"] for s in steps for v in s["vids"].values()), "aucune lecture arrêtée ni lancée")
+        return bad
+
+    def test_tall_portrait_video_gets_sound(self):
+        r = self.run_tall(self.ext, "tall-after")
+        self.assertEqual(self.check_tall(r), [], json.dumps(r, ensure_ascii=False)[:6000])
+
+    def test_installed_0728_tall_portrait_stays_silent(self):
+        """Témoin négatif : xsound.js de 0.7.28 (51c6057) sur la MÊME fixture."""
+        if not shutil.which("git") or subprocess.run(["git", "-C", REPO, "cat-file", "-e", self.INSTALLED + "^{commit}"],
+                                                     capture_output=True).returncode:
+            self.skipTest("historique git %s absent" % self.INSTALLED)
+        old = subprocess.run(["git", "-C", REPO, "show", self.INSTALLED + ":scripts/pi4/x-tv-extension/xsound.js"],
+                             capture_output=True, check=True).stdout
+        bad = self.check_tall(self.run_tall(self.ext_with("tall0728", {"xsound.js": old}), "tall-0728"))
+        self.assertIn("portrait p : son dès le choix et en lisant", bad)
+        self.assertIn("portrait q : son une fois la moitié de l'écran couverte", bad)
+        for ok in ("sans geste : tout muet, tout joue", "précondition : vidéos portrait plus de deux fois plus hautes que "
+                   "l'écran", "court a : son au premier ↓", "a re-coupé en passant à p", "jamais deux sons",
+                   "portrait q : moins de la moitié de l'écran au choix -> muet (garde hors écran)",
+                   "aucune lecture arrêtée ni lancée"):
+            self.assertNotIn(ok, bad)
 
 
 if __name__ == "__main__":
