@@ -29,6 +29,7 @@ import time
 import urllib.parse
 
 from . import VERSION, agents, bounded, musesetup, museweb, phoneremote, poweroff, validate, wifiscan, xentry, xprobe
+from . import xtrial
 from . import app as appmod   # constantes d'erreur du formulaire (app n'importe pas web : pas de cycle)
 
 TV_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; "
@@ -306,6 +307,8 @@ class TVHandler(_Base):
             return self.send(200, page.replace("{{TV_KEY}}", self.app.tv_key).replace("{{VERSION}}", VERSION))
         if path.startswith("/static/"):
             return self.send_static(path[len("/static/"):], TV_STATIC)
+        if xtrial.handles(path):   # « X · Essai » : démo statique du nouveau client X (drapeau, liste fermée, sa CSP)
+            return xtrial.serve(self, self.app, path)
         if path.startswith("/api/tv/"):
             if not self._key_ok():   # code explicite : la page TV sait qu'elle doit se recharger (clé tournée)
                 return self.send_json(403, {"ok": False, "error": TV_KEY_ERROR})

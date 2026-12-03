@@ -133,6 +133,8 @@ canvas { image-rendering: pixelated; }   /* QR : modules nets même si l'écran 
 /* X TV Mode : tuile d'application (rangée « Applications »), marque blanche sur noir, jamais une affiche de film */
 .art.app { background: #000; }
 .art.app .letter { left: 0; right: 0; top: 34px; text-align: center; font-size: 150px; color: #fff; }
+.art.app .apptag { position: absolute; z-index: 3; right: 14px; top: 14px; padding: 4px 12px; border-radius: 8px;
+  background: #f5c542; color: #000; font-size: 24px; font-weight: 700; line-height: 1.2; }
 .info { position: absolute; left: 0; right: 0; bottom: 0; padding: 48px 16px 14px;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .82) 62%); }
 .info .t { font-size: 22px; font-weight: 600; line-height: 1.2;

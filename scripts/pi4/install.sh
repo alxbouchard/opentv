@@ -186,6 +186,16 @@ for t in opentv.plymouth opentv.script opentv.png opentv-mask.png; do
 done
 for u in tv.html tv.js keys.js canvas.js tv.css setup.css setup.js remote.css remote.js muse.js fallback.html xphone.js; do add "$HERE/ui/$u" "/opt/opentv/share/ui/$u" 644; done
 add "$REPO/native/app/qrcode.js" /opt/opentv/share/ui/qrcode.js 644                  # réutilisé tel quel
+# « X · Essai » (OPENTV_X_TRIAL, défaut 0 : route 404, aucune tuile) : hôte trial + modules du nouveau client X tels quels
+for u in index.html trial.mjs; do add "$HERE/ui/x-trial/$u" "/opt/opentv/share/ui/x-trial/$u" 644; done
+for u in app.mjs data.mjs media.mjs model.mjs nav.mjs styles.css; do
+  add "$REPO/apps/x-tv/web/$u" "/opt/opentv/share/ui/x-trial/$u" 644
+done
+for u in clip-a-aurore.webm clip-b-lac.webm; do   # clips de démo : livrés seulement s'ils sont dans l'archive
+  if [ -f "$REPO/apps/x-tv/web/demo-media/$u" ]; then
+    add "$REPO/apps/x-tv/web/demo-media/$u" "/opt/opentv/share/ui/x-trial/demo-media/$u" 644
+  fi
+done
 # X TV Mode (0.7.7) : extension Chromium locale du kiosque (chargée par opentv-kiosk-browser, ID fixe autorisé par la
 # politique gérée ; OPENTV_X_TV=0 = jamais chargée). Fichiers root 0644, manifestés, retirés par uninstall.sh.
 for u in manifest.json background.js empty.js nav.js nav.css x.js x.css xsound.js tvkey.js qrcode.js xentry.js xremote.js; do

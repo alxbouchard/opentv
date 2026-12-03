@@ -68,6 +68,9 @@ DEFAULTS = {
     # X TV — Retour Samsung COURT dans X (xescape/xremote.js) : 1 = page précédente/fil, tenue = OpenTV, filet de
     # relance sans accusé ; 0 = ancien contrat (chaque Retour relance le kiosque vers /tv), lu par l'aide au démarrage
     "OPENTV_X_BACK": "1",
+    # « X · Essai » (xtrial) : 0 par défaut (aucune tuile, route /x-trial/ 404) ; 1 = tuile distincte de démo du NOUVEAU
+    # client X (publications fictives, aucun compte ni appel réseau), à côté de la tuile X réelle ; exige OPENTV_X_TV=1
+    "OPENTV_X_TRIAL": "0",
     # Réglages → « Éteindre la boîte » (0.7.23, poweroff.py) : arrêt propre confirmé à la TV (télécommande ou pavé du
     # téléphone appairé), exécuté par systemd (opentv-poweroff.service, OnSuccess=poweroff.target). 0 = entrée absente,
     # routes refusées, action root refusée (retour arrière sans désinstaller)
@@ -200,6 +203,7 @@ class Config:
         self.x_tv = _bool(e["OPENTV_X_TV"], "OPENTV_X_TV")
         self.x_phone_entry = _bool(e["OPENTV_X_PHONE_ENTRY"], "OPENTV_X_PHONE_ENTRY")
         self.x_back = _bool(e["OPENTV_X_BACK"], "OPENTV_X_BACK")
+        self.x_trial = _bool(e["OPENTV_X_TRIAL"], "OPENTV_X_TRIAL")
         self.poweroff = _bool(e["OPENTV_POWEROFF"], "OPENTV_POWEROFF")
         # demande d'arrêt : tmpfs SEULEMENT (/run/opentv-poweroff, tmpfiles root:opentv 0730 ; jamais créé par le
         # service) ; témoin de désinstallation lu par l'action root (même parent que OPENTV_RUN_DIR)

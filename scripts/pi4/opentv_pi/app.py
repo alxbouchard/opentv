@@ -1163,7 +1163,8 @@ class App:
                     "foryou": self.foryou is not None, "remote": self._remote_view(),
                     "playback": self.playback.view(), "canvas": canvas, "power": power,
                     # applications de l'accueil (rangée « Applications », jamais un film) : X TV Mode seulement
-                    "apps": [{"id": "x", "title": "X"}] if self.cfg.x_tv else [],
+                    "apps": ([{"id": "x", "title": "X"}] if self.cfg.x_tv else []) +
+                            ([{"id": "xtrial", "title": "X · Essai"}] if self.cfg.x_tv and self.cfg.x_trial else []),
                     # pilotage par assistant : actions en attente (fiche, film lancé, touche), à réclamer une fois
                     "actions": {"pending": [] if self.setup_mode else self.tv_actions.pending()}}
 

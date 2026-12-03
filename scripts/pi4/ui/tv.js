@@ -52,7 +52,10 @@
   // X TV Mode (0.7.7) : rangée « Applications » après les titres (annoncée par le service : state.apps). Une application
   // n'est JAMAIS un film : ni fiche, ni « Regarder », ni avis, jamais ouverte par un assistant. OK = navigation de premier
   // niveau dans ce même Chromium (profil persistant ; connexion faite par Alex lui-même, rien n'est rempli).
-  var APPS = { x: { id: "app:x", app: "x", kind: "app", title: "X", url: "https://x.com/home" } };
+  var APPS = { x: { id: "app:x", app: "x", kind: "app", title: "X", url: "https://x.com/home" },
+               // « X · Essai » (OPENTV_X_TRIAL) : démo du nouveau client X, route locale /x-trial/ (publications fictives)
+               xtrial: { id: "app:xtrial", app: "xtrial", kind: "app", title: "X · Essai", mark: "X", tag: "Essai",
+                         url: "/x-trial/" } };
   var MSG_APP_PHONE = "Utilise la télécommande de la télé pour ouvrir X.";
   // Reprise après redémarrage du service : la clé de page change à chaque démarrage. Un 403 explicite « tv_key »
   // recharge /tv (qui porte la nouvelle clé) après une attente croissante, au plus RELOAD_MAX fois par fenêtre,
@@ -268,7 +271,8 @@
   function artFor(it) {   // visuel dessiné (aucune ressource) : jamais un bloc sombre « en chargement »
     if (isApp(it)) {   // application : tuile noire à la marque, jamais une affiche
       var ap = el("div", "art app");
-      ap.appendChild(el("span", "letter", it.title));
+      ap.appendChild(el("span", "letter", it.mark || it.title));
+      if (it.tag) { ap.appendChild(el("span", "apptag", it.tag)); }
       return ap;
     }
     var a = el("div", "art"), h = hue(it.id || it.title);
@@ -483,7 +487,13 @@
     if (CV) { CV.focus(it ? hue(it.id || it.title) : -1); }   // halo du héros : teinte du visuel dessiné au focus
     var chips = $("hchips");
     chips.textContent = "";
-    if (isApp(it)) {   // application : texte d'usage, aucune note, aucun badge
+    if (isApp(it) && it.app === "xtrial") {   // essai : démo fictive, distincte de la tuile X réelle
+      setKicker(r.title);
+      $("htitle").textContent = it.title;
+      $("htitle").className = "htitle";
+      $("hmeta").textContent = "Démo du nouveau client X : publications fictives, aucun compte";
+      $("hdesc").textContent = "OK ouvre l'essai. Rien n'est envoyé à X. Retour revient à OpenTV.";
+    } else if (isApp(it)) {   // application : texte d'usage, aucune note, aucun badge
       setKicker(r.title);
       $("htitle").textContent = it.title;
       $("htitle").className = "htitle";
