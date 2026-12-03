@@ -1054,6 +1054,54 @@ sudo /opt/opentv/bin/opentv-pi playback demote                      # retire le 
 
 `uninstall.sh` retire toujours le témoin (même sans `--purge`) : une réinstallation exige une nouvelle promotion.
 
+**Essai terrain HDMI borné (0.7.30) — autorisation d'essai, jamais une promotion.** Une nouvelle livraison rend le
+témoin `stale` : « Regarder » disparaît, donc la vraie touche Regarder ne peut plus être testée avant promotion. Aucune
+voie existante ne le permet sans écrire un faux `field_validated:true` ; l'essai est donc un témoin SÉPARÉ :
+
+- `/etc/opentv/playback-field-trial` (root:root 0644), écrit seulement par `sudo opentv-pi playback trial --hours N`
+  (N entier 1–24, obligatoire), jamais livré, manifesté, écrit ni prolongé par `install.sh` (refus `trial_exists`
+  s'il en existe déjà un) ; `uninstall.sh` et `playback demote` le retirent ;
+- JSON exact `{kind:"hdmi-field-trial", trial:true, promoted:false, field_validated:false, hdmi_audio:true, version,
+  code, base, at, expires}` : clés en trop/manquantes, types inattendus (booléen pour un entier…), durée > 24 h ⇒
+  `invalid` ; `at` dans le futur ⇒ `future` ; échu ⇒ `expired` ;
+- refusé à l'écriture sans **vraie promotion antérieure** (`no_field_base` : témoin `playback-promoted` absent,
+  peu sûr ou invalide), sans opt-in `OPENTV_KIOSK_HDMI_AUDIO=1` dans `/etc/opentv/opentv.env` (`hdmi_opt_in_required`),
+  livraison non vérifiable (`delivery_unverified`) ou lecture déjà promue (`already_promoted`) ;
+- ouvert (porte `trial`) seulement si : même version, même empreinte de livraison entière (tous les fichiers du
+  manifeste revérifiés par le service et la CLI ; le contrôleur compare le manifeste root comme pour la promotion),
+  opt-in HDMI toujours actif (`hdmi_off` sinon), et témoin de promotion antérieur **identique octet pour octet**
+  (`base` = son SHA-256 ; `base_changed` sinon). L'essai ne modifie jamais ce témoin.
+
+Le service, le contrôleur du lecteur et la CLI lisent le même état (`promotion.gate_for`) ; la porte ne s'ouvre que
+pour `promoted` ou `trial`, et toutes les autres conditions (source approuvée, contrôleur promu et armable, télécommande
+physique, remise à zéro) restent exigées. Rien n'est accessible par HTTP. Une promotion est aussi liée à l'opt-in HDMI
+(`hdmi_audio`, absent = `false` pour un témoin d'avant) : autre configuration ⇒ `hdmi_mismatch`. Avec l'opt-in,
+`promote --field-validated` exige un essai `active` (`field_trial_required` sinon), puis retire l'essai.
+`hdmi_handoff.py` fait partie des fichiers requis du manifeste.
+
+Procédure (opérateur, sur la Pi ; la livraison 0.7.30 est installée, opt-in présent dans `opentv.env`, services
+redémarrés AVANT l'essai, jamais pendant une lecture) :
+
+```sh
+sudo /opt/opentv/bin/opentv-pi playback status            # attendu : promotion stale|hdmi_mismatch, trial missing
+sudo /opt/opentv/bin/opentv-pi playback trial --hours 4   # gate trial, field_validated false, trial_expires_at
+# test HDMI réel : carte → Regarder (vraie touche) → lecteur seul plein écran, son HDMI → Retour même carte
+sudo /opt/opentv/bin/opentv-pi playback promote --field-validated   # SEULEMENT si le test est réussi
+sudo /opt/opentv/bin/opentv-pi playback status            # promotion promoted, trial missing, field_validated true
+```
+
+Retour arrière (échec, absence de réponse ou échéance — jamais automatique, jamais de redémarrage pendant une
+lecture) :
+
+1. `sudo /opt/opentv/bin/opentv-pi playback trial-end` : retire l'essai SEUL (la promotion antérieure reste intacte) ;
+   une séance d'essai en cours est fermée (retour sur la même carte), « Regarder » disparaît en ≤ 10 s. Une échéance
+   atteinte pendant une lecture produit la même fermeture (porte relue toutes les 2 s), sans redémarrage.
+2. Attendre que `playback status` ne montre plus d'essai et que la TV soit revenue à l'accueil, puis réinstaller la
+   livraison précédente exacte (`install.sh` de l'archive de cette version) : son manifeste redonne l'empreinte que
+   le témoin antérieur promeut, qui redevient `promoted` (ancien lecteur) sans nouvelle promotion — à vérifier avec
+   `playback status`, puis Regarder → Retour sur la TV.
+3. `playback demote` retire les DEUX témoins (retrait total : plus de rollback sans nouvelle validation terrain).
+
 Architecture (aucune modification du kiosque /tv, jamais arrêté) :
 
 - `opentv.service` (compte `opentv`) : porte de la source et de la promotion, résolveur d'adresse changeante du NanoPi
@@ -1706,6 +1754,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
   recyclé / bouton remplacé / repli ; J'aime natif et OK sur le post inchangés ; témoin `6eab164` et mutants.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
+
+**0.7.30 — Essai terrain HDMI de « Regarder ».** Après l'installation, l'opérateur peut ouvrir « Regarder » pour un essai borné (24 h au plus) sur cette livraison exacte, sans le déclarer validé : `opentv-pi playback status` affiche alors `trial` et `field_validated: false`. La promotion reste une étape séparée, après le test réel sur la TV. Rien ne change dans l'extension X ni dans l'interface.
 
 **0.7.29 — Son automatique des grandes vidéos verticales.** Quand tu défiles, OpenTV mesure la partie de la vidéo que l’écran peut effectivement montrer. La vidéo du post sélectionné peut ainsi recevoir le son sans OK, même si elle dépasse deux fois la hauteur de l’écran. Cette correction ne modifie ni J’aime ni Enregistrer.
 

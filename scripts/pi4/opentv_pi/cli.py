@@ -452,8 +452,8 @@ def cmd_player_daemon(a):
                   # il ne voit donc volontairement pas les mêmes octets que le manifeste à ce chemin. Le service
                   # OpenTV et la CLI vérifient chaque fichier ; le contrôleur indépendant compare le témoin root au
                   # hash du manifeste root (une mise à jour change ce hash), sans revalider les chemins masqués.
-                  gate=lambda: promotion.promoted(cfg.playback_marker, manifest=cfg.install_manifest,
-                                                   verify_files=False),
+                  # promotion OU essai terrain HDMI actif (promotion.OPEN), même calcul que le service
+                  gate=lambda: promotion.gate_for(cfg, verify_files=False)["gate"] in promotion.OPEN,
                   keys_ok=lambda: keys_ping(cfg.player_keys_socket, server_uids=keys_uids),
                   keys_kw={"path": cfg.player_keys_socket, "server_uids": keys_uids})
     return 0
@@ -546,40 +546,80 @@ def cmd_x_probe(a, timeout=3.0):
     return _out(out, rc)
 
 
+def _close_player(cfg, reason):
+    """Séance en cours fermée côté contrôleur -> True/False ; None si le contrôleur est arrêté (aucune séance)."""
+    from .playerclient import PlayerClient, PlayerUnavailable
+    try:
+        r = PlayerClient(cfg.player_socket).call({"op": "close_all", "reason": reason}, timeout=12)
+        return bool(r.get("ok")) and r.get("gone") is not False
+    except PlayerUnavailable:
+        return None
+
+
+def _playback_view(cfg, src=None):
+    from . import promotion
+    st = promotion.gate_for(cfg)
+    out = {"ok": True, "promotion": st["promotion"], "trial": st["trial"], "gate": st["gate"],
+           "field_validated": st["promotion"] == "promoted", "hdmi_audio": cfg.kiosk_hdmi_audio}
+    exp = promotion.trial_expires(cfg.playback_trial) if st["trial"] not in ("missing", "unsafe", "invalid") else None
+    if exp is not None:
+        out["trial_expires_at"] = exp
+    if src is not None:
+        out.update(source=src, available=st["gate"] in promotion.OPEN and src == "ok")
+    return out
+
+
 def cmd_playback(a):
     """Porte de production de « Regarder » : status (lecture seule), promote (root, après validation terrain), demote
-    (root : témoin retiré PUIS séance en cours fermée côté contrôleur). Témoin et manifeste : root seulement."""
+    (root : témoins retirés PUIS séance en cours fermée côté contrôleur), trial (root : essai terrain HDMI borné,
+    field_validated false, sur une vraie promotion antérieure), trial-end (root : retire l'essai seul, la promotion
+    antérieure reste intacte pour un rollback). Témoins et manifeste : root seulement."""
     from . import promotion
     from . import source as sourcemod
-    from .playerclient import PlayerClient, PlayerUnavailable
     cfg = config.Config.load(a.env)
     if a.action == "status":
-        st = promotion.check(cfg.playback_marker, manifest=cfg.install_manifest)
         src = sourcemod.SourceConfig.load(cfg.source_file, uid_ok=(0, os.geteuid())).status
-        return _out({"ok": True, "promotion": st, "source": src, "available": st == "promoted" and src == "ok"})
+        return _out(_playback_view(cfg, src))
     if os.geteuid() != 0:
         return _out({"ok": False, "error": "root_required"}, 2)
+    # opt-in HDMI exigé dans le FICHIER de configuration des unités (jamais seulement dans l'environnement de la CLI)
+    hdmi = cfg.kiosk_hdmi_audio and config.read_env_file(a.env).get("OPENTV_KIOSK_HDMI_AUDIO") == "1"
+    if a.action == "trial":
+        try:
+            doc = promotion.trial_write(cfg.playback_trial, cfg.playback_marker, manifest=cfg.install_manifest,
+                                        hours=a.hours, hdmi_audio=hdmi, uid=0, gid=0)
+        except ValueError as e:
+            return _out({"ok": False, "error": str(e)[:32], "trial": promotion.gate_for(cfg)["trial"]}, 1)
+        log("playback_trial_started", hours=a.hours)
+        return _out(dict(_playback_view(cfg), trial_expires_at=doc["expires"]))
+    if a.action == "trial-end":
+        removed = promotion.remove(cfg.playback_trial)
+        closed = None
+        if promotion.gate_for(cfg)["gate"] not in promotion.OPEN:   # séance d'essai éventuelle fermée tout de suite
+            closed = _close_player(cfg, "trial_ended")
+        log("playback_trial_ended", removed=removed, closed=closed)
+        return _out(dict(_playback_view(cfg), removed=removed, session_closed=closed))
     if a.action == "promote":
         if not a.field_validated:
             return _out({"ok": False, "error": "field_validation_required",
                          "hint": "Regarder -> lecture visible -> Retour même carte, validé sur la TV réelle"}, 2)
+        st = promotion.gate_for(cfg)
+        if hdmi and st["trial"] != "active":   # promotion HDMI : seulement après un essai actif sur CETTE livraison
+            return _out({"ok": False, "error": "field_trial_required", "trial": st["trial"],
+                         "hint": "sudo /opt/opentv/bin/opentv-pi playback trial --hours N, puis le test HDMI réel"}, 1)
         try:
-            promotion.write(cfg.playback_marker, manifest=cfg.install_manifest, uid=0, gid=0)
+            promotion.write(cfg.playback_marker, manifest=cfg.install_manifest, uid=0, gid=0, hdmi_audio=hdmi)
         except ValueError:   # livraison installée non vérifiable (manifeste absent/modifié) : jamais de promotion
             return _out({"ok": False, "error": "delivery_unverified",
                          "hint": "sudo /opt/opentv/bin/opentv-pi manifest verify"}, 1)
-        log("playback_promoted")
-        return _out({"ok": True, "promotion": promotion.check(cfg.playback_marker, manifest=cfg.install_manifest)})
+        promotion.remove(cfg.playback_trial)   # essai consommé (déjà caduc : son témoin de base vient de changer)
+        log("playback_promoted", hdmi_audio=hdmi, after_trial=st["trial"] == "active")
+        return _out(_playback_view(cfg))
     removed = promotion.remove(cfg.playback_marker)
-    closed = None
-    try:   # séance en cours fermée tout de suite (le contrôleur et le service relisent aussi la porte)
-        r = PlayerClient(cfg.player_socket).call({"op": "close_all", "reason": "demoted"}, timeout=12)
-        closed = bool(r.get("ok")) and r.get("gone") is not False
-    except PlayerUnavailable:
-        closed = None   # contrôleur arrêté : aucune séance possible
-    log("playback_demoted", removed=removed, closed=closed)
-    return _out({"ok": True, "promotion": promotion.check(cfg.playback_marker, manifest=cfg.install_manifest),
-                 "removed": removed, "session_closed": closed})
+    trial_removed = promotion.remove(cfg.playback_trial)
+    closed = _close_player(cfg, "demoted")   # le contrôleur et le service relisent aussi la porte
+    log("playback_demoted", removed=removed, trial_removed=trial_removed, closed=closed)
+    return _out(dict(_playback_view(cfg), removed=removed, trial_removed=trial_removed, session_closed=closed))
 
 
 CATALOGUE_UNIT_TIMEOUT_S = 330   # > TimeoutStartSec=300 de opentv-catalogue-refresh.service (oneshot attendu)
@@ -853,10 +893,13 @@ def build_parser():
     po.add_argument("--proc-root", default="/proc", help=argparse.SUPPRESS)   # racine de test (boot_id)
     sub.add_parser("x-probe", help="(root) X TV canari : dernière sonde de l'extension sur /tv et x.com (battement, "
                                    "mode, compteurs de touches par classe ; mémoire du service, TTL court)")
-    pb = sub.add_parser("playback", help="porte de production de « Regarder » : status | promote | demote")
-    pb.add_argument("action", choices=("status", "promote", "demote"))
+    pb = sub.add_parser("playback", help="porte de production de « Regarder » : status | promote | demote | trial | "
+                                         "trial-end (essai terrain HDMI borné, jamais une promotion)")
+    pb.add_argument("action", choices=("status", "promote", "demote", "trial", "trial-end"))
     pb.add_argument("--field-validated", action="store_true",
                     help="(promote) confirme la validation HDMI réelle Regarder -> lecture -> Retour même carte")
+    pb.add_argument("--hours", type=int, default=None,
+                    help="(trial) durée de l'essai, 1 à 24 h, obligatoire ; refus sans vraie promotion antérieure")
     pb.add_argument("--env", default=config.ENV_FILE)
     ca = sub.add_parser("catalogue", help="catalogue accepté : status | refresh (rafraîchissement quotidien, source "
                                           "approuvée) | rollback (catalogue.json.prev validé + suspension) | resume "

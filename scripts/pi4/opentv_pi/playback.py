@@ -13,7 +13,9 @@
 Disponibilité (`available`) = source approuvée (source.env) ET porte de production promue (`gate`, témoin terrain
 de promotion.py, relu à chaque sondage) ET contrôleur joignable qui se dit lui-même promu et armable (télécommande
 physique capable détectée par l'aide des touches) ET remise à zéro de démarrage terminée (`ready`). source.env seul
-ne montre jamais « Regarder ». Une démotion pendant une lecture la ferme (raison `demoted`).
+ne montre jamais « Regarder ». Une démotion pendant une lecture la ferme (raison `demoted`). La porte est ouverte
+par « promoted » ou par « trial » (essai terrain HDMI borné actif, field_validated false — promotion.OPEN) ; fin ou
+échéance de l'essai pendant une lecture : même fermeture, retour sur la même carte, aucun redémarrage.
 """
 import re
 import secrets
@@ -27,6 +29,7 @@ STATES = ("idle", "loading", "playing", "closing", "closed", "unavailable")
 ACTIVE = ("loading", "playing", "closing")
 USER_CLOSE = ("back", "exit", "home", "phone", "tv", "devtools", "agent")
 REASON_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+GATE_OPEN = ("promoted", "trial")   # = promotion.OPEN : promotion terrain OU essai HDMI actif (jamais validé)
 MSG_UNAVAILABLE = "Lecture indisponible"
 
 
@@ -70,7 +73,7 @@ class Playback:
         st = st if isinstance(st, str) else ("promoted" if st is True else "missing")
         if st != self.gate_status:
             self.log("playback_gate", status=st)
-        self.gate_status, self.promoted = st, st == "promoted"
+        self.gate_status, self.promoted = st, st in GATE_OPEN   # `promoted` : porte ouverte (promotion ou essai)
         return self.promoted
 
     def refresh(self, force=False):

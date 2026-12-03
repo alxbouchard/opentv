@@ -288,9 +288,9 @@ class App:
             log("source_gate", status=scfg.status, kind=scfg.kind)
         except (sourcemod.SourceError, OSError, ValueError) as e:
             log("source_gate", status="error", error=str(e)[:32])
-        # porte de production : témoin de promotion terrain root:root (jamais livré par l'installation), lié à
-        # l'empreinte de la livraison installée entière, relu à chaque sondage ; root SEULEMENT (promotion.TRUSTED_UIDS)
-        gate = lambda: promotion.check(cfg.playback_marker, manifest=cfg.install_manifest)   # noqa: E731
+        # porte de production : témoin terrain root (livraison entière, relu à chaque sondage) OU essai HDMI borné
+        # « trial » (field_validated false) — même calcul (promotion.gate_for) que le contrôleur et la CLI
+        gate = lambda: promotion.gate_for(cfg)["gate"]   # noqa: E731
         # needs_reset : « Regarder » indisponible jusqu'au close_all de démarrage (jamais une séance de ce service) ;
         # handoff_s : attente bornée de la sortie HDMI par le contrôleur (opt-in OPENTV_KIOSK_HDMI_AUDIO=1, sinon 0)
         pb = Playback(src, PlayerClient(cfg.player_socket), log=log, mono=mono, gate=gate, needs_reset=True,

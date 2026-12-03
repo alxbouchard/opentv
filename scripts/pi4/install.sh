@@ -1015,6 +1015,8 @@ if [ "$ENABLE" = 1 ]; then
   # Activés mais SANS capacité de lecture : « Regarder » exige la source approuvée (/etc/opentv/source.env) ET le
   # témoin de promotion terrain /etc/opentv/playback-promoted — ni l'un ni l'autre n'est jamais livré, écrit ni
   # écrasé par l'installation (opentv-pi playback promote --field-validated, après la validation HDMI réelle).
+  # L'essai terrain HDMI borné /etc/opentv/playback-field-trial (opentv-pi playback trial) n'est jamais écrit ici non
+  # plus : lié à la version et à la livraison, une nouvelle livraison le rend caduc ; jamais recréé à l'installation.
   # opentv-catalogue-refresh.timer : rafraîchissement quotidien du catalogue (sauté sans /etc/opentv/source.env) ;
   # seule la minuterie est (re)démarrée ici, jamais le passage lui-même (aucune requête pendant l'installation).
   # opentv-catalogue-ratings.service (notes TMDb) n'a pas de section [Install] : tirée par OnSuccess= du
@@ -1096,6 +1098,9 @@ if [ -e "$(dest /etc/opentv/playback-promoted)" ]; then
   say "« Regarder » : témoin de promotion présent ; lié à la livraison installée entière (manifeste) : cette installation le rend caduc s'il a changé un fichier livré — nouvelle validation terrain puis sudo /opt/opentv/bin/opentv-pi playback promote --field-validated"
 else
   say "« Regarder » : NON promu (aucun bouton) — après la validation HDMI réelle : sudo /opt/opentv/bin/opentv-pi playback promote --field-validated"
+fi
+if [ -e "$(dest /etc/opentv/playback-field-trial)" ] || [ -L "$(dest /etc/opentv/playback-field-trial)" ]; then
+  say "« Regarder » : essai terrain HDMI présent (field_validated false), jamais prolongé ni recréé par l'installation ; caduc si cette livraison a changé un fichier livré — sudo /opt/opentv/bin/opentv-pi playback status"
 fi
 if [ "$PLY_OK" = 1 ]; then
   say "démarrage : image OpenTV (Plymouth, thème opentv) du noyau jusqu'au kiosque, sans arc-en-ciel ni terminal (effectif au prochain redémarrage ; contrôle : sudo /opt/opentv/bin/opentv-boot-check)"

@@ -217,6 +217,8 @@ class Config:
         self.source_file = e["OPENTV_SOURCE_FILE"]
         self.player_socket = e["OPENTV_PLAYER_SOCKET"]
         self.playback_marker = e["OPENTV_PLAYBACK_MARKER"]
+        # essai terrain HDMI borné (promotion.TRIAL_NAME) : à côté du témoin, jamais configurable séparément
+        self.playback_trial = os.path.join(os.path.dirname(self.playback_marker) or ".", "playback-field-trial")
         self.install_manifest = e["OPENTV_INSTALL_MANIFEST"]
         self.player_keys_socket = e["OPENTV_PLAYER_KEYS_SOCKET"]
         self.player_user = e["OPENTV_PLAYER_USER"]

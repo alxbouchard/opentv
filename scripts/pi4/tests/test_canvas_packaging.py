@@ -352,6 +352,9 @@ def copy_repo(dst):
         shutil.copy2(os.path.join(NANOPI, n), os.path.join(dst, "scripts/nanopi", n))
     os.makedirs(os.path.join(dst, "native/app"))
     shutil.copy2(os.path.join(ROOT, "native/app/qrcode.js"), os.path.join(dst, "native/app/qrcode.js"))
+    # démo « X · Essai » livrée depuis apps/x-tv/web (install.sh l'exige depuis 4e4fe0c)
+    shutil.copytree(os.path.join(ROOT, "apps/x-tv/web"), os.path.join(dst, "apps/x-tv/web"),
+                    ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
     return os.path.join(dst, "scripts/pi4/install.sh")
 
 
