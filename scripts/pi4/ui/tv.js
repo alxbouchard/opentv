@@ -621,6 +621,18 @@
     if (play.it) { $("playov").hidden = true; restoreCard(play); }
     else { showPlayOverlay("", MSG_PLAY_RETURN); }   // page rechargée en cours de lecture : aucune carte à rouvrir
   }
+  // Diagnostic du retour (aucune action) : vue RENDUE (DOM visible), jamais l'intention ; valeurs fermées seulement
+  var RETURN_CHECK_MS = 3000;
+  function shown(id) { var e = $(id); return !!e && !e.hidden && e.getClientRects().length > 0; }
+  function returnView(p) {
+    if (shown("playov") || shown("offline") || pw || cvSheet || (state && state.setup && state.setup.active)) {
+      return "other";
+    }
+    if (!shown("panel")) { return "home"; }
+    if (!panel || panel.kind !== "item" || !panel.it) { return "other"; }
+    if (!p || !p.it) { return "item_unknown"; }   // page rechargée : film d'origine inconnu de cette page
+    return panel.it.id === p.it.id && $("ptitle").textContent === String(p.it.title || "") ? "same_item" : "other_item";
+  }
   function guardReturn() { guardUntil = Date.now() + RETURN_GUARD_MS; }
   function guarded(a) {   // -> true : appui Retour/Accueil tenu depuis la fermeture du lecteur, ignoré
     if ((a !== "back" && a !== "home") || Date.now() >= guardUntil) { return false; }
@@ -662,8 +674,14 @@
     if (v.state === "unavailable") { toast(MSG_PLAY_KO, true); }   // grand message centré : jamais sur la fiche
     flushPending();   // sans fiche rouverte (page rechargée en cours de lecture) : ordre et sélection en attente
     if (!local && typeof v.seq === "number" && v.seq >= 0) {   // repeint d'abord, puis acquittement au service
+      var path = p ? (p.via || "launch") : "late";
       requestAnimationFrame(function () { requestAnimationFrame(function () {
-        api("POST", "/api/tv/play/ack", { seq: v.seq }).catch(onApiError);
+        api("POST", "/api/tv/play/ack", { seq: v.seq, view: returnView(p), path: path }).then(function (r) {
+          if (!r || !r.ok) { return; }   // une seule observation différée, seulement après un acquittement accepté
+          setTimeout(function () {
+            api("POST", "/api/tv/play/ack", { seq: v.seq, after: returnView(p) }).catch(function () {});
+          }, RETURN_CHECK_MS);
+        }).catch(onApiError);
       }); });
     }
   }
@@ -676,7 +694,7 @@
     if (play || !v || (typeof v.seq === "number" && v.seq <= playEndSeq)) { return; }
     if ((v.state === "loading" || v.state === "playing") && agentPlayPending(state)) { return; }   // l'action s'en charge
     if (v.state === "loading" || v.state === "playing" || v.state === "closing") {
-      play = { it: null, row: focus.row, col: col(), seq: -1, restored: false };
+      play = { it: null, row: focus.row, col: col(), seq: -1, restored: false, via: "resume" };
       showPlayOverlay("", v.state === "loading" ? MSG_PLAY_LOADING : MSG_PLAY_RETURN);
       if (v.state !== "loading") { play.restored = true; }
       pollPlay();

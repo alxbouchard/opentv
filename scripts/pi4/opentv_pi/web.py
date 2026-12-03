@@ -360,9 +360,9 @@ class TVHandler(_Base):
         if path == "/api/tv/play/close":
             self.app.playback.close("tv")
             return self.send_json(200, {"ok": True, "playback": self.app.playback.view()})
-        if path == "/api/tv/play/ack":
+        if path == "/api/tv/play/ack":   # {seq, after} : observation différée du retour, jamais un acquittement
             seq = body.get("seq")
-            ok = isinstance(seq, int) and not isinstance(seq, bool) and self.app.playback.ack(seq)
+            ok = isinstance(seq, int) and not isinstance(seq, bool) and self.app.playback.ack_body(seq, body)
             return self.send_json(200, {"ok": ok, "playback": self.app.playback.view()})
         if path == "/api/tv/action":   # pilotage par assistant : réclamer (une fois) puis rendre compte
             seq = body.get("seq")

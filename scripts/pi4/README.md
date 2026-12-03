@@ -1102,6 +1102,18 @@ lecture) :
    `playback status`, puis Regarder → Retour sur la TV.
 3. `playback demote` retire les DEUX témoins (retrait total : plus de rollback sans nouvelle validation terrain).
 
+**Diagnostic du retour** (journal d'`opentv.service` seulement ; aucune action, navigation ni nouvelle route).
+L'acquittement existant `playback_home` (inchangé : unique, même `seq`, `ack_ms`) porte en plus, pour une page à jour,
+`view` = vue que /tv a **réellement rendue** au double RAF (`same_item` fiche du même film, `other_item` autre fiche,
+`item_unknown` fiche alors que la page ne connaît pas le film d'origine, `home` accueil sans fiche, `other` voile,
+configuration ou feuille, `invalid` valeur hors liste) et `path` (`launch` page qui a lancé la lecture, `resume` page
+rechargée pendant la lecture, `late` page arrivée après la fin). Une seule observation `playback_home_after` (`view`)
+suit 3 s plus tard par la même route (`{seq, after}` : jamais un acquittement ; annulée par une nouvelle lecture).
+Lecture : `same_item` → `same_item` = retour correct ; `same_item` → `home` = fiche rendue puis fermée après le retour
+(p. ex. nouvel appui Retour/Quitter au-delà de la garde de 600 ms) ; `home` avec `resume`/`late` = page /tv rechargée
+pendant la lecture ; `home` avec `launch` = carte d'origine non retrouvée au repeint ; sans `view` = page ancienne.
+Ni titre, ni identifiant, ni URL, ni touche. `journalctl -u opentv -o cat | grep -E '"playback_(state|home)'`.
+
 Architecture (aucune modification du kiosque /tv, jamais arrêté) :
 
 - `opentv.service` (compte `opentv`) : porte de la source et de la promotion, résolveur d'adresse changeante du NanoPi

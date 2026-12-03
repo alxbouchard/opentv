@@ -755,5 +755,128 @@ class TestRealTvPage(unittest.TestCase):
         th.join(5)
 
 
+class TestReturnDiag(unittest.TestCase):
+    """Diagnostic du retour : énumérations fermées sur l'acquittement existant, une seule observation différée."""
+    def closed(self):
+        p = TestPlaybackMachine.pb(self)
+        c = p.client
+        p.start("films/101", ITEM)
+        wait_state(p, ("playing",))
+        c.press("exit")
+        return p, wait_state(p, ("closed",))
+
+    def homes(self, p):
+        return [{k: v for k, v in r.items() if k != "ack_ms"} for r in p.test_logs
+                if r["event"] in ("playback_home", "playback_home_after")]
+
+    def test_legacy_ack_unchanged_and_no_followup(self):
+        p, v = self.closed()
+        self.assertTrue(p.ack(v["seq"]))
+        rec = [r for r in p.test_logs if r["event"] == "playback_home"][0]
+        self.assertEqual(sorted(rec), ["ack_ms", "event", "seq"])          # événement identique à avant
+        self.assertFalse(p.note_return(v["seq"], "home"))                   # page ancienne : rien de différé
+        self.assertFalse(p.ack(v["seq"]))                                   # acquittement unique
+        self.assertEqual(self.homes(p), [{"event": "playback_home", "seq": v["seq"]}])
+
+    def test_view_path_then_single_followup_without_state_change(self):
+        p, v = self.closed()
+        self.assertFalse(p.note_return(v["seq"], "home"))                   # avant l'acquittement : refusé
+        self.assertTrue(p.ack(v["seq"], view="same_item", path="launch"))
+        after = p.view()
+        self.assertFalse(p.note_return(v["seq"] - 1, "home"))              # autre seq
+        self.assertTrue(p.note_return(v["seq"], "home"))
+        self.assertFalse(p.note_return(v["seq"], "home"))                   # une seule fois
+        self.assertEqual(p.view(), after)                                   # jamais un changement d'état
+        self.assertEqual(self.homes(p), [
+            {"event": "playback_home", "seq": v["seq"], "view": "same_item", "path": "launch"},
+            {"event": "playback_home_after", "seq": v["seq"], "view": "home"}])
+
+    def test_free_values_are_never_logged(self):
+        p, v = self.closed()
+        self.assertTrue(p.ack(v["seq"], view="Film", path=["films/101"]))
+        self.assertTrue(p.note_return(v["seq"], {"title": "Film"}))
+        self.assertEqual(self.homes(p), [
+            {"event": "playback_home", "seq": v["seq"], "view": "invalid", "path": "invalid"},
+            {"event": "playback_home_after", "seq": v["seq"], "view": "invalid"}])
+        self.assertNotIn("Film", json.dumps(p.test_logs))
+        self.assertNotIn("films/101\"]", json.dumps(self.homes(p)))
+
+    def test_new_play_cancels_pending_followup(self):
+        p, v = self.closed()
+        self.assertTrue(p.ack(v["seq"], view="same_item", path="launch"))
+        self.assertEqual(p.start("films/101", ITEM), (True, None))
+        self.assertFalse(p.note_return(v["seq"], "other"))
+        p.close("tv")
+
+    def test_web_followup_never_acks(self):
+        a = TestAppIntegration.app(self)
+        s = Servers(self, a)
+        h = s.tv_headers()
+        h["Content-Type"] = "application/json"
+        uid = json.loads(s.req("GET", "/api/tv/foryou", headers=s.tv_headers())[2])["rows"][0]["items"][0]["id"]
+        self.assertEqual(s.req("POST", "/api/tv/play", json.dumps({"id": uid}), headers=h)[0], 200)
+        wait_state(a.playback, ("playing",))
+        self.client.press("back")
+        v = wait_state(a.playback, ("closed",))
+        post = lambda b: json.loads(s.req("POST", "/api/tv/play/ack", json.dumps(b), headers=h)[2])
+        self.assertFalse(post({"seq": v["seq"], "after": "home"})["ok"])   # observation : jamais un acquittement
+        self.assertEqual(a.playback.view()["state"], "closed")
+        self.assertTrue(post({"seq": v["seq"], "view": "same_item", "path": "launch"})["ok"])
+        self.assertFalse(post({"seq": v["seq"], "view": "same_item", "path": "launch"})["ok"])   # unique
+        self.assertTrue(post({"seq": v["seq"], "after": "same_item"})["ok"])
+        self.assertFalse(post({"seq": v["seq"], "after": "same_item"})["ok"])
+        self.assertFalse(post({"seq": True, "after": "home"})["ok"])
+        ev = [r for r in a.test_logs if r.get("event") in ("playback_home", "playback_home_after")]
+        self.assertEqual([(r["event"], r.get("view"), r.get("path")) for r in ev],
+                         [("playback_home", "same_item", "launch"), ("playback_home_after", "same_item", None)])
+        self.assertEqual(len([r for r in self.client.reqs if r["op"] == "open"]), 1)   # aucune seconde lecture
+
+    @unittest.skipUnless(os.environ.get("OPENTV_TEST_PLAYWRIGHT"), "OPENTV_TEST_PLAYWRIGHT=<module playwright> requis")
+    def test_real_page_rendered_view_on_ack(self):
+        """Page /tv réelle : la vue rendue à l'acquittement et 3 s après distingue fiche gardée, fiche fermée par
+        un appui ultérieur, et page rechargée pendant la lecture (accueil, chemin « resume »)."""
+        import shutil as _sh
+        import subprocess
+        from tests.test_service import find_chromium
+        node = _sh.which("node")
+        if not (node and find_chromium()):
+            self.skipTest("node/Chromium absents")
+        a = TestAppIntegration.app(self, OPENTV_X_TV="0")
+        c = self.client
+
+        def driver():   # contrôleur simulé : Retour après la révélation (3e : après le rechargement de la page)
+            for delay in (1.0, 1.0, 3.0):
+                wait_state(a.playback, ("playing",), timeout=60)
+                time.sleep(delay)
+                c.press("exit")
+                wait_state(a.playback, ("idle",), timeout=15)
+        th = threading.Thread(target=driver, daemon=True)
+        th.start()
+        s = Servers(self, a)
+        cfg = {"chromium": find_chromium(), "tv": "http://127.0.0.1:%d/tv" % s.web.tv_port()}
+        p = subprocess.run([node, os.path.join(os.path.dirname(__file__), "e2e_play_return_diag.js"),
+                            os.environ["OPENTV_TEST_PLAYWRIGHT"], json.dumps(cfg)], capture_output=True, timeout=180)
+        self.assertEqual(p.returncode, 0, p.stderr.decode()[-2000:])
+        res = json.loads(p.stdout.decode().strip().splitlines()[-1])
+        th.join(5)
+        st = {x["s"]: x for x in res["steps"]}
+        card, title = st["card"]["focus"], st["item"]["ptitle"]
+        self.assertEqual([res[k] for k in ("s1_idle", "s2_idle", "s3_idle")], ["idle"] * 3)
+        self.assertEqual((st["s1"]["panel"], st["s1"]["ptitle"], st["s1"]["focus"]), (True, title, card))
+        self.assertEqual((st["s2"]["panel"], st["s2"]["focus"]), (False, card))   # fiche fermée par l'appui tardif
+        self.assertEqual((st["s3"]["panel"], st["s3"]["overlay"]), (False, False))   # rechargée : accueil
+        ev = [r for r in a.test_logs if r.get("event") in ("playback_home", "playback_home_after")]
+        self.assertEqual([(r["event"], r.get("view"), r.get("path")) for r in ev], [
+            ("playback_home", "same_item", "launch"), ("playback_home_after", "same_item", None),
+            ("playback_home", "same_item", "launch"), ("playback_home_after", "home", None),
+            ("playback_home", "home", "resume"), ("playback_home_after", "home", None)])
+        # témoins : une lecture par scénario, aucune navigation hors du chargement et du rechargement, rien d'autre
+        self.assertEqual((res["plays"], len([r for r in c.reqs if r["op"] == "open"])), (3, 3))
+        self.assertEqual(res["navs"], 2)
+        self.assertTrue(all(x["url"] == "/tv" for x in res["steps"]))
+        self.assertEqual(sorted(set(k for b in res["acks"] for k in b)), ["after", "path", "seq", "view"])
+        self.assertNotIn(title, json.dumps(res["acks"]) + json.dumps(ev))
+
+
 if __name__ == "__main__":
     unittest.main()

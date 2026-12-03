@@ -31,6 +31,14 @@ USER_CLOSE = ("back", "exit", "home", "phone", "tv", "devtools", "agent")
 REASON_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 GATE_OPEN = ("promoted", "trial")   # = promotion.OPEN : promotion terrain OU essai HDMI actif (jamais validé)
 MSG_UNAVAILABLE = "Lecture indisponible"
+# Diagnostic du retour (énumérations fermées, jamais de titre/ID/URL/touche) : vue que /tv a RÉELLEMENT rendue au
+# moment de l'acquittement (double RAF) puis une seule fois quelques secondes après ; chemin de la page.
+RETURN_VIEWS = ("same_item", "other_item", "item_unknown", "home", "other")
+RETURN_PATHS = ("launch", "resume", "late")
+
+
+def _enum(v, allowed):
+    return v if isinstance(v, str) and v in allowed else "invalid"
 
 
 def _reason(r):
@@ -53,6 +61,7 @@ class Playback:
         self.ctl_ok, self.ping_at = None, -1e9
         self.promoted, self.gate_status = False, "missing"
         self.timing = {}
+        self.diag_seq = None   # seq acquitté avec diagnostic : une seule observation différée acceptée
         # démarrage du service : aucune ouverture avant la fin de reset() (close_all) — sinon un close_all tardif
         # pourrait fermer la première séance de ce service
         self.ready = threading.Event()
@@ -134,7 +143,7 @@ class Playback:
             # « closed »/« unavailable » non acquittés : un nouveau OK vient forcément d'une page /tv visible
             sess = {"sid": secrets.token_urlsafe(18), "uid": uid, "item": item, "cancel": threading.Event(),
                     "why": None}
-            self.s, self.uid, self.timing = sess, uid, {}
+            self.s, self.uid, self.timing, self.diag_seq = sess, uid, {}, None
             self._set("loading")
         threading.Thread(target=self._run, args=(sess,), daemon=True, name="playback").start()
         return True, None
@@ -149,15 +158,39 @@ class Playback:
             self._set("closing", reason)
             return self.state
 
-    def ack(self, seq):
+    def ack(self, seq, view=None, path=None):
+        """Acquittement unique (inchangé). `view`/`path` facultatifs (diagnostic) : ajoutés au même événement
+        `playback_home`, bornés aux énumérations ; absents (page ancienne) => événement identique à avant."""
         with self.lock:
             if self.state in ("closed", "unavailable") and seq == self.seq:
                 t = self.timing.get(self.state)
-                self.log("playback_home", seq=seq, ack_ms=int((self.mono() - t) * 1000) if t else None)
+                diag = {}
+                if view is not None:
+                    diag["view"] = _enum(view, RETURN_VIEWS)
+                if path is not None:
+                    diag["path"] = _enum(path, RETURN_PATHS)
+                self.log("playback_home", seq=seq, ack_ms=int((self.mono() - t) * 1000) if t else None, **diag)
+                self.diag_seq = seq if view is not None else None
                 self.s = None
                 self._set("idle")
                 return True
             return False
+
+    def ack_body(self, seq, body):
+        """Route /api/tv/play/ack : `after` présent => observation seule (note_return), sinon acquittement."""
+        if "after" in body:
+            return self.note_return(seq, body.get("after"))
+        return self.ack(seq, view=body.get("view"), path=body.get("path"))
+
+    def note_return(self, seq, view):
+        """Observation différée du retour (diagnostic seul) : au plus une par acquittement avec diagnostic, jamais
+        un changement d'état ni un acquittement. -> True si journalisée."""
+        with self.lock:
+            if self.diag_seq is None or seq != self.diag_seq:
+                return False
+            self.diag_seq = None
+        self.log("playback_home_after", seq=seq, view=_enum(view, RETURN_VIEWS))
+        return True
 
     def reset(self):
         """Démarrage du service : aucune séance orpheline côté contrôleur (lecteur fermé, profil supprimé). « Regarder »
