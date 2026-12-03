@@ -36,6 +36,17 @@ const MUTANTS = [
   ["sortie Regarder : pas de pause", "try { el.pause(); } catch (e) { /* déjà arrêtée */ }", "", false],
   ["sortie : son laissé actif", "if (!el.muted) { setMuted(el, true); muted += 1; }", "", true],
   ["force la lecture", "setMuted(v, false);\n      cur.on = true;", "setMuted(v, false); v.play();\n      cur.on = true;", false],
+  // mode playOnSelect (client X autonome)
+  ["playOnSelect : mode actif par défaut", "const playOnSelect = opts.playOnSelect === true;", "const playOnSelect = opts.playOnSelect !== false;", false],
+  ["playOnSelect : précédente non mise en pause", "if (!el.paused) { try { el.pause(); } catch (e) { /* élément détaché */ } emit(", "if (false) { try { el.pause(); } catch (e) { /* élément détaché */ } emit(", false],
+  ["playOnSelect : nouvelle démarrée avant la coupure", "silenceAll(vs && vs.own.length === 1 ? vs.own[0] : null, \"select\");", "", false],
+  ["playOnSelect : redémarrage sur rendu", "if (playOnSelect && owed != null && owed === selected && d.track && f.video) {", "if (playOnSelect && selected != null && d.track && f.video && f.video.paused) {", false],
+  ["playOnSelect : refus non signalé", "refused = { post, seq };\n      lastWhy = \"play-refused\";", "lastWhy = \"paused\";", false],
+  ["playOnSelect : pas de nouvel essai au geste", "if (refused && refused.seq === selSeq && refused.post === selected) { refused = null; owed = selected; }", "", false],
+  ["playOnSelect : geste synthétique accepté", "function onGesture(e) {\n    if (!e.isTrusted) { return; }", "function onGesture(e) {", false],
+  ["playOnSelect : abandon pris pour un refus", "if (exited || seq !== selSeq || selected !== post) { return; }", "if (exited) { return; }", false],
+  ["playOnSelect : sourdine volontaire ignorée", "const sound = !overrides.has(post);", "const sound = true;", false],
+  ["playOnSelect : pagehide sans pause", "if (playOnSelect) { owed = null; silenceAll(null, \"pagehide\"); }", "", false],
 ];
 
 const browser = process.argv.includes("--browser");

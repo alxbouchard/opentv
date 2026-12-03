@@ -21,10 +21,16 @@ media.state();  // { selected, target, why, audible, override, exited }
 Règles : seule la vidéo PROPRE, unique, déjà EN LECTURE et au moins à moitié affichable du post sélectionné devient
 audible, après un geste réel du document ; la précédente est coupée d'abord (même tâche) ; jamais de vidéo citée ou
 voisine ; toute coupure manuelle (UI, contrôle natif, écriture extérieure, même juste avant un déplacement) garde ce
-post muet ; jamais `play()`, `volume`, autoplay, permission ni réglage global ; Chromium qui met en pause au démutage ⇒
+post muet ; jamais `play()` (mode par défaut ; voir `playOnSelect` ci-dessous), `volume`, autoplay, permission ni réglage global ; Chromium qui met en pause au démutage ⇒
 son re-coupé, aucun nouvel essai avant le prochain geste réel. `exit()` coupe, retire les écouteurs et lâche les
 références ; `exit({handoff:true})` arrête et décharge aussi chaque vidéo déclarée (`removeAttribute("src")` +
 `load()` ; une vidéo à enfants `<source>` est comptée `partial`, à éviter dans l'UI).
+
+Le client X autonome (`web/app.mjs`, donc aussi « X · Essai ») crée le contrôleur avec `playOnSelect: true` : chaque
+changement de sélection (↑ ↓) coupe puis met en pause toute autre vidéo, puis démarre par un unique `play()` la
+vidéo propre du post choisi, son actif (sourdine volontaire respectée). Si Chromium refuse ce `play()` (chargement
+sans activation), rien n'est simulé : vidéo en pause et muette, refus affiché, un seul nouvel essai au premier geste
+réel. Le banc ci-dessous et `media-tests/fixture` restent en mode par défaut (aucun `play()`).
 
 ## 2. Restitution HDMI (`audio/hdmi_handoff.py`)
 

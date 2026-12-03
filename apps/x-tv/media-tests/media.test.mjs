@@ -364,11 +364,168 @@ test("decide : table de vérité des refus", () => {
   assert.equal(decide({ ...ok, tracked: true, visible: 0.1 }).why, "ok");
 });
 
-test("source : aucune écriture de volume, play(), autoplay, permission ni réglage global", async () => {
+// ---- mode playOnSelect (client X autonome) : la sélection démarre la vidéo avec le son, exclusivement
+function setupPlay(o = {}) {
+  const env = createEnv(o);
+  const logs = [];
+  const media = createMediaController({ window: env.win, document: env.doc, log: (e) => logs.push(e), playOnSelect: true });
+  return { env, media, logs };
+}
+const tick = () => new Promise((r) => setImmediate(r));   // laisse passer les réactions de promesse de play()
+const plays = (env) => env.ops((j) => j.op === "play");
+
+test("sélection : la vidéo du post sélectionné démarre son actif ; la précédente coupée PUIS en pause AVANT la nouvelle", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  const b = new env.Video("B", { paused: true });
+  const q = new env.Video("Q", { paused: true });
+  media.register("a", a);
+  media.register("b", b);
+  media.register("b", q, "quoted");
+  media.select("t");                        // post texte : rien ne démarre
+  assert.deepEqual(env.ops(), []);
+  media.select("a");
+  assert.deepEqual(env.ops(), ["A:unmute", "A:play"], "démarrage synchrone, dans la tâche de la touche");
+  env.flush(200);
+  await tick();
+  assert.deepEqual([a.paused, a.muted, media.state().why, media.state().audible], [false, false, "audible", true]);
+  env.journal.length = 0;
+  media.select("b");
+  assert.deepEqual(env.ops(), ["A:mute", "A:pause", "B:unmute", "B:play"], "ordre : coupe, pause, puis la nouvelle");
+  env.flush(200);
+  await tick();
+  assert.deepEqual([a.paused, a.muted, b.paused, b.muted, q.paused, q.muted], [true, true, false, false, true, true]);
+  env.journal.length = 0;
+  media.select("a");                        // retour : A reprend, son et image
+  assert.deepEqual(env.ops(), ["B:mute", "B:pause", "A:unmute", "A:play"]);
+  env.journal.length = 0;
+  media.select("t");                        // post texte : silence et pause
+  assert.deepEqual(env.ops(), ["A:mute", "A:pause"]);
+  env.journal.length = 0;
+  media.select("b");
+  media.select(null);                       // zone Actualiser / désélection : silence
+  assert.deepEqual(env.ops(), ["B:unmute", "B:play", "B:mute", "B:pause"]);
+  assert.ok([a, b, q].every((v) => v.paused && v.muted));
+});
+
+test("sélection : un seul démarrage par changement ; rendu, même post, geste et pause manuelle ne relancent pas", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  const b = new env.Video("B", { paused: true });
+  media.register("a", a);
+  media.register("b", b);
+  media.select("a");
+  env.flush(200);
+  await tick();
+  a.pause();                                // OK sur ❚❚ : pause manuelle
+  env.flush(200);
+  env.journal.length = 0;
+  media.refresh();
+  media.select("a");                        // re-rendu / focus des contrôles : même sélection
+  media.setBlocked(true);
+  media.setBlocked(false);
+  env.gesture();
+  env.flush(2000);
+  await tick();
+  assert.deepEqual(plays(env), [], "aucun play() tant que la sélection ne change pas");
+  assert.equal(a.paused, true);
+  media.select("b");
+  media.select("a");
+  assert.deepEqual(plays(env), ["B:play", "A:play"], "nouvelle sélection : nouveau démarrage");
+});
+
+test("sélection : sourdine volontaire respectée (démarre muette), le son revient seulement à la main", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  const b = new env.Video("B", { paused: true });
+  media.register("a", a);
+  media.register("b", b);
+  media.select("a");
+  env.flush(100);
+  assert.deepEqual(media.toggleSound(), { postId: "a", muted: true });
+  env.flush(200);
+  media.select("b");
+  env.journal.length = 0;
+  media.select("a");
+  env.flush(500);
+  await tick();
+  assert.deepEqual(env.ops(), ["B:mute", "B:pause", "A:play"], "A démarre sans démutage");
+  assert.deepEqual([a.paused, a.muted, media.state().why], [false, true, "override"]);
+  assert.deepEqual(media.toggleSound(), { postId: "a", muted: false });
+  assert.equal(a.muted, false);
+});
+
+test("refus honnête : sans activation, play() refusé -> en pause, muet, aucun geste fabriqué ; un essai au premier vrai geste", async () => {
+  const { env, media, logs } = setupPlay({ activated: false });
+  const a = new env.Video("A", { paused: true });
+  media.register("a", a);
+  media.select("a");                        // chargement initial d'un fil vidéo
+  await tick();
+  env.flush(200);
+  assert.deepEqual(env.ops(), ["A:unmute", "A:play", "A:play-refused", "A:mute"]);
+  assert.deepEqual([a.paused, a.muted, media.state().why, media.state().audible], [true, true, "play-refused", false]);
+  assert.ok(logs.some((l) => l.event === "media_play_refused" && l.why === "policy"));
+  env.synthetic("keyup");                   // événement non fiable : pas de nouvel essai
+  media.refresh();
+  env.flush(1000);
+  await tick();
+  assert.equal(plays(env).length, 1);
+  assert.equal(media.state().why, "play-refused");
+  env.gesture("keyup");                     // premier geste légitime
+  env.flush(200);
+  await tick();
+  assert.deepEqual(plays(env), ["A:play", "A:play"]);
+  assert.deepEqual([a.paused, a.muted, media.state().why], [false, false, "audible"]);
+  env.gesture("keyup");
+  env.flush(200);
+  await tick();
+  assert.equal(plays(env).length, 2, "un seul nouvel essai");
+});
+
+test("défilement rapide : un play() interrompu par une sélection plus récente n'est pas un refus ; seule la dernière joue", async () => {
+  const { env, media, logs } = setupPlay({ activated: true });
+  const vs = ["A", "B", "C"].map((n) => new env.Video(n, { paused: true }));
+  const rejects = [];
+  for (const v of vs) {
+    const real = v.play.bind(v);
+    v.play = () => { real(); return new Promise((res, rej) => rejects.push(() => { const e = new Error("abort"); e.name = "AbortError"; rej(e); })); };
+  }
+  vs.forEach((v, i) => media.register("p" + i, v));
+  media.select("p0");
+  media.select("p1");
+  media.select("p2");
+  media.select("p1");
+  for (const r of rejects.slice(0, 3)) { r(); }
+  await tick();
+  env.flush(300);
+  assert.deepEqual(plays(env), ["A:play", "B:play", "C:play", "B:play"]);
+  assert.deepEqual(vs.map((v) => [v.paused, v.muted]), [[true, true], [false, false], [true, true]]);
+  assert.equal(media.state().why, "audible");
+  assert.ok(!logs.some((l) => l.event === "media_play_refused"));
+});
+
+test("pagehide (playOnSelect) : chaque vidéo déclarée coupée et en pause, rien ne redémarre", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  media.register("a", a);
+  media.select("a");
+  env.flush(100);
+  env.pagehide();
+  assert.deepEqual([a.paused, a.muted], [true, true]);
+  env.flush(1000);
+  await tick();
+  assert.equal(plays(env).length, 1);
+});
+
+test("source : aucune écriture de volume, autoplay, permission ni réglage global ; un seul play(), dans start()", async () => {
   const fs = await import("node:fs");
   const code = fs.readFileSync(MOD, "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
-  for (const bad of [/\.play\(/, /\.volume\s*=[^=]/, /autoplay/i, /permissions/, /requestFullscreen/, /AudioContext/,
+  for (const bad of [/\.volume\s*=[^=]/, /autoplay/i, /permissions/, /requestFullscreen/, /AudioContext/,
                      /\.click\(/, /dispatchEvent/, /localStorage/, /fetch\(/, /XMLHttpRequest/, /setSinkId/]) {
     assert.doesNotMatch(code, bad, String(bad));
   }
+  assert.equal(code.split(".play(").length - 1, 1, "un seul appel play()");
+  const startFn = code.slice(code.indexOf("function start("), code.indexOf("function onVolume("));
+  assert.match(startFn, /v\.play\(\)/, "play() seulement dans start()");
+  assert.match(code, /const playOnSelect = opts\.playOnSelect === true;/, "mode opt-in strict");
 });

@@ -6,7 +6,9 @@
 // in the feed; opening the post moves that same element into the detail (it keeps playing)
 // and Retour moves it back. The UI declares every player (register), the selected post
 // (select), modals (setBlocked), the manual sound control (toggleSound) and the exit
-// (exit({handoff:true})). The only play()/pause() calls are OK on the ▶ control.
+// (exit({handoff:true})). The controller runs with playOnSelect: a real ↑/↓ that selects a
+// video post pauses the previous one and starts this one with sound (one play() per
+// selection change, never on a re-render or a focus change). OK on ▶ pauses/resumes by hand.
 import { KINDS, FIELD, normalizeFeed, planAction, applyReply, actionLabel, outcomeText, feedErrorText, FeedError, capabilitiesOf } from './model.mjs';
 import { initialNav, syncNav, reduce, postCtrls, keyOf } from './nav.mjs';
 import { createMediaController } from './media.mjs';
@@ -44,6 +46,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   let detailFor = null;
   let detailSlot = null;
   let lastExit = null;
+  let closed = false; // after « Quitter X »: no player is ever created again in this page
   const cards = new Map();
   const vids = new Map(); // postId -> { el: HTMLVideoElement|null, url, off }
 
@@ -54,8 +57,8 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     renderQueued = true;
     queueMicrotask(() => { renderQueued = false; render(); });
   }
-  const newController = () => createMediaController({ window, document, onChange: queueRender });
-  let media = newController();
+  const newController = () => createMediaController({ window, document, onChange: queueRender, playOnSelect: true });
+  const media = newController();
   let mSel; // last selection given to the controller (undefined = never)
   let mBlocked = false;
 
@@ -115,15 +118,16 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
 
   // ---- players: one real <video> per allowed post, created once and kept by identity
   function makePlayer(p) {
+    if (closed) return { el: null, url: p.media.url, off: () => {}, closed: true };
     const v = document.createElement('video');
     if (!v.canPlayType(p.media.type)) return { el: null, url: p.media.url, off: () => {} };
     v.className = 'otx-video';
     v.preload = 'metadata';
     v.playsInline = true;
     v.controls = false;
-    v.autoplay = false; // never: playback starts only from OK on ▶
+    v.autoplay = false; // no HTML autoplay: the controller starts the SELECTED post's video only
     v.defaultMuted = true;
-    v.muted = true; // sound comes from the controller (selected + playing + gesture) or the Son control
+    v.muted = true; // sound comes from the controller (selection) or the Son control
     v.dataset.postId = p.id;
     for (const ev of VIDEO_EVENTS) v.addEventListener(ev, queueRender);
     v.src = p.media.url;
@@ -316,7 +320,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
           if (rec && rec.url !== p.media.url) { dropPlayer(p.id); rec = null; }
           if (!rec) { rec = makePlayer(p); vids.set(p.id, rec); }
           keep.add(p.id);
-          if (!rec.el) box.append(el('p', 'otx-media-msg', 'Vidéo illisible sur cette TV'));
+          if (!rec.el) box.append(el('p', 'otx-media-msg', rec.closed ? 'Lecture arrêtée (X quitté)' : 'Vidéo illisible sur cette TV'));
           else if (!(detailSlot && rec.el.parentNode === detailSlot)) box.append(rec.el);
           box.append(el('div', 'otx-media-state'));
         }
@@ -338,6 +342,10 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     const v = vids.get(id) && vids.get(id).el;
     if (!v || v.error) return { icon: '!', label: 'Vidéo illisible', next: 'Vidéo illisible sur cette TV', state: 'error' };
     if (!v.paused) return { icon: '❚❚', label: 'Pause', next: 'OK met la vidéo en pause', state: 'playing' };
+    const st = media.state();
+    if (st.selected === id && st.why === 'play-refused') {
+      return { icon: '▶', label: 'Lecture refusée', next: 'Lecture refusée par le navigateur : une touche la relance', state: 'refused' };
+    }
     const started = v.currentTime > 0;
     return { icon: '▶', label: started ? 'Reprendre' : 'Lire la vidéo', next: 'OK lance la vidéo', state: started ? 'paused' : 'ready' };
   }
@@ -348,7 +356,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     const st = media.state();
     if (!v.muted) return { icon: '♪', label: 'Son activé', next: 'OK coupe le son de cette vidéo', state: 'on' };
     if (st.override && st.selected === id) return { icon: '×', label: 'Son coupé', next: 'OK remet le son de cette vidéo', state: 'off' };
-    return { icon: '×', label: 'Son coupé', next: v.paused ? 'Le son suit la vidéo en lecture' : 'OK active le son de cette vidéo', state: 'off' };
+    return { icon: '×', label: 'Son coupé', next: v.paused ? 'Le son suit la vidéo sélectionnée' : 'OK active le son de cette vidéo', state: 'off' };
   }
 
   function paintCtrl(b, id) {
@@ -425,7 +433,8 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       if (ms) {
         const pl = playerLabel(id);
         const so = soundLabel(id);
-        ms.textContent = `${pl.state === 'playing' ? '▶ Lecture' : pl.state === 'error' ? '! Illisible' : '❚❚ En pause'} · ${so.state === 'on' ? '♪ Son' : '× Muet'}`;
+        ms.textContent = pl.state === 'refused' ? '! Lecture refusée · une touche la relance'
+          : `${pl.state === 'playing' ? '▶ Lecture' : pl.state === 'error' ? '! Illisible' : '❚❚ En pause'} · ${so.state === 'on' ? '♪ Son' : '× Muet'}`;
         ms.dataset.play = pl.state;
         ms.dataset.sound = so.state;
       }
@@ -481,16 +490,15 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     lane.style.transform = `translateY(${-y}px)`;
   }
 
-  // ---- exit: hand the audio device back (Regarder), then start a fresh, silent controller
+  // ---- exit: hand the audio device back (Regarder). No player is created afterwards, even
+  // if the host keeps this page (no new <video>, no media request after « Quitter X »).
   function handoffExit() {
     closeDetail();
+    closed = true;
     lastExit = media.exit({ handoff: true });
     for (const rec of vids.values()) if (rec.el) rec.el.remove();
     vids.clear();
-    media = newController();
-    mSel = undefined;
-    mBlocked = false;
-    buildCards(); // fresh, paused, muted players in case the host keeps this page
+    buildCards(); // cards without players
   }
 
   // ---- input: trusted keys only, one OK per physical press (hold = one)

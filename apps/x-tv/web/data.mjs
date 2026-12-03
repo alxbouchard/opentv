@@ -62,16 +62,16 @@ export function createGatewayData({ fetch: f = globalThis.fetch.bind(globalThis)
 // Two posts carry an original, generated short clip (VP9/Opus, 20 s, 640×360, distinct
 // low-level tones: A ≈ 440 Hz, B ≈ 660 Hz, peak ≈ −21 dBFS) shipped next to this module.
 // The paths are RELATIVE to this module (`import.meta.url`), so the demo works whether
-// web/ is mounted at `/` or under a prefix such as `/x-trial/`. Playback still starts
-// only from OK on ▶ (no autoplay); sound follows the app's usual selection rules.
+// web/ is mounted at `/` or under a prefix such as `/x-trial/`. Selecting a clip post with
+// ↑/↓ starts it with sound (the previous one is muted and paused); no HTML autoplay.
 export const DEMO_MEDIA = Object.freeze({
   'demo-clip-a': './demo-media/clip-a-aurore.webm',
   'demo-clip-b': './demo-media/clip-b-lac.webm',
 });
 const DEMO_POSTS = [
   { id: 'demo-1', author: { name: 'Atelier Démo', handle: 'atelier_demo' }, text: 'Publication fictive de démonstration. Rien de ce que vous faites ici n’est envoyé à un compte.', liked: false, bookmarked: false },
-  { id: 'demo-clip-a', author: { name: 'Clip A · Aurore (fictif)', handle: 'clip_a_demo' }, text: 'Clip de démonstration original (20 s) : couleurs mouvantes et tonalité douce grave (≈ 440 Hz). → puis OK sur ▶ pour lancer.', liked: false, bookmarked: false },
-  { id: 'demo-clip-b', author: { name: 'Clip B · Lac (fictif)', handle: 'clip_b_demo' }, text: 'Clip de démonstration original (20 s) : anneaux bleus et tonalité douce pulsée plus aiguë (≈ 660 Hz). Lancez-le puis ↑ ↓ : le son suit la publication sélectionnée.', liked: false, bookmarked: false },
+  { id: 'demo-clip-a', author: { name: 'Clip A · Aurore (fictif)', handle: 'clip_a_demo' }, text: 'Clip de démonstration original (20 s) : couleurs mouvantes et tonalité douce grave (≈ 440 Hz). Il démarre avec le son dès qu’il est sélectionné.', liked: false, bookmarked: false },
+  { id: 'demo-clip-b', author: { name: 'Clip B · Lac (fictif)', handle: 'clip_b_demo' }, text: 'Clip de démonstration original (20 s) : anneaux bleus et tonalité douce pulsée plus aiguë (≈ 660 Hz). ↑ ↓ : seule la vidéo sélectionnée joue, avec le son.', liked: false, bookmarked: false },
   { id: 'demo-2', author: { name: 'Lac du Nord (fictif)', handle: 'lac_demo' }, text: 'Brume sur le lac ce matin. Cette publication cite une autre publication, qui ne peut pas recevoir d’action.', liked: true, bookmarked: false, quote: { author: 'Source citée (fictive)', text: 'Le texte cité est affiché seulement.' } },
   { id: 'demo-3', author: { name: 'Météo Démo', handle: 'meteo_demo' }, text: 'Ici l’état du J’aime est inconnu : OK n’envoie rien tant que le fil n’est pas actualisé.', liked: null, bookmarked: true },
   { id: 'demo-4', author: 'Cuisine Démo', text: 'Dernière publication fictive du fil.', liked: false, bookmarked: false },

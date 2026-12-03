@@ -216,18 +216,16 @@ try {
   await h.visible();
   await page.screenshot({ path: path.join(shotDir, 'otx-feed.png') });
   await page.evaluate(() => { window.__feedVideo = document.querySelector('article[data-post-id="p-video"] video'); });
+  // Selecting the video post with ↑ started it, with sound, without any OK.
+  await page.waitForFunction(() => !window.__feedVideo.paused && !window.__feedVideo.muted && window.__feedVideo.currentTime > 0.3);
   await page.keyboard.down('Enter'); // held OK on the post: opens the detail once, never presses the player
-  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter'); // odd count: toggles would end in "play"
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter'); // odd count: toggles would end in "pause"
   await page.waitForSelector('.otx-detail:not([hidden]) video');
   assert.equal(await page.evaluate(() => document.querySelector('.otx-detail video') === window.__feedVideo), true, 'detail shows the SAME player element');
-  await page.waitForFunction(() => document.querySelector('.otx-detail video').readyState >= 1);
   await page.waitForTimeout(300);
   await page.keyboard.up('Enter');
   assert.equal(await h.focus(), 'media');
-  assert.equal(await page.evaluate(() => document.querySelector('.otx-detail video').paused), true);
-  assert.equal(await page.evaluate(() => document.querySelector('.otx-detail video').currentTime), 0);
-  await h.key('Enter');
-  await page.waitForFunction(() => document.querySelector('.otx-detail video').currentTime > 0.4);
+  assert.equal(await page.evaluate(() => document.querySelector('.otx-detail video').paused), false, 'held OK on the post never toggled the player');
   await page.waitForFunction(() => /Pause/.test(document.querySelector('.otx-ctrl[data-ctrl="media"]').textContent));
   const luma = await page.evaluate(() => {
     const v = document.querySelector('.otx-detail video');
@@ -266,17 +264,18 @@ try {
   assert.equal(await h.sel(), 'p-video');
   assert.equal(await h.focus(), 'p-video');
   assert.equal(await h.state('p-video', 'like'), 'on');
-  ok('detail: same element as the feed, paused until OK, decoded frame, pause/resume, J’aime; held Retour = one step back, player moved back and still playing');
+  ok('selection starts the video with sound (no OK); detail: same element, keeps playing, decoded frame, OK pause/resume, J’aime; held Retour = one step back, player moved back and still playing');
 
   sc.posts = fixturePosts().reverse().map((p) => (p.id === 'p-unknown' ? { ...p, liked: false, bookmarked: true } : p.id === 'p-lac' ? { ...p, liked: true } : p.id === 'p-video' ? { ...p, liked: true, bookmarked: true } : p));
   await h.key('ArrowUp');
   assert.equal(await h.sel(), 'p-lac');
+  assert.deepEqual(await page.evaluate(() => [window.__feedVideo.paused, window.__feedVideo.muted]), [true, true], 'leaving the video post mutes and pauses it');
   await h.key('ArrowUp');
   assert.equal(await h.focus(), 'otx-refresh is-focus');
   await h.key('Enter');
   await page.waitForFunction(() => document.querySelector('.otx-lane article').dataset.postId === 'p-last');
   assert.equal(await h.sel(), 'p-lac');
-  assert.equal(await page.evaluate(() => document.querySelector('article[data-post-id="p-video"] video') === window.__feedVideo && !window.__feedVideo.paused), true, 'reload keeps the playing element');
+  assert.equal(await page.evaluate(() => document.querySelector('article[data-post-id="p-video"] video') === window.__feedVideo && window.__feedVideo.paused), true, 'reload keeps the element and never restarts it');
   assert.equal(await h.state('p-unknown', 'like'), 'off');
   assert.equal(await h.state('p-unknown', 'bookmark'), 'on');
   ok('Actualiser re-reads the feed; selection follows identity across a reorder; unknown states resolved by the server');
@@ -300,8 +299,8 @@ try {
   await h.key('Enter');
   assert.equal(await page.evaluate(() => window.__exits), 1);
   assert.deepEqual(await page.evaluate(() => { const v = window.__feedVideo; return [v.muted, v.paused, v.hasAttribute('src'), v.isConnected]; }), [true, true, false, false]);
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('video')].every((v) => v.paused && v.muted)), true);
-  ok('exit is explicit: Retour on the feed asks, default Rester, only Quitter X emits the exit after the handoff unloads the player');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('video').length), 0, 'no new player after Quitter X');
+  ok('exit is explicit: Retour on the feed asks, default Rester, only Quitter X emits the exit after the handoff unloads the player; no new player');
   await page.close();
 
   // ---------- account errors: no substitute feed
@@ -385,18 +384,25 @@ try {
   }
   ok('capabilities absent, non-boolean or false: actions shown as unavailable with a simple reason, OK sends nothing');
 
-  // ---------- feed audio: assembled client, two tracks already playing, one arrow between them
+  // ---------- feed audio: assembled client; SELECTION starts the video with sound, exclusively.
+  // Clips are at rest at load (nothing pre-played), no artificial initial gesture, default autoplay policy.
   sc.posts = mediaPosts();
   sc.capabilities = { like: false, bookmark: true };
   page = await ctx.newPage();
   page.on('pageerror', (e) => pageErrors.push(e.message));
   // Measurement only: count play() calls (pass-through) and tap each <video> into an analyser
   // that is NOT connected to the output. The client and media.mjs are untouched.
-  await page.addInitScript(() => {
-    const P = (window.__probe = { plays: [], vids: [] });
+  const PROBE = () => {
+    const P = (window.__probe = { plays: [], rejects: [], vids: [] });
     const proto = HTMLMediaElement.prototype;
     const play = proto.play;
-    proto.play = function () { P.plays.push(this.dataset.postId || '?'); return play.call(this); };
+    proto.play = function () {
+      const id = this.dataset.postId || '?';
+      P.plays.push(id);
+      const r = play.call(this);
+      r.catch((e) => P.rejects.push(`${id}:${e.name}`)); // observation only; the client handles its own promise
+      return r;
+    };
     const ac = new AudioContext();
     P.ac = ac;
     window.addEventListener('keydown', (e) => { if (e.isTrusted && ac.state !== 'running') ac.resume(); }, true);
@@ -429,40 +435,65 @@ try {
         muted: v.muted, paused: v.paused, t: v.currentTime, hasSrc: v.hasAttribute('src'), net: v.networkState,
         connected: v.isConnected, inDetail: !!v.closest('.otx-detail'), inCard: v.closest('article')?.dataset.postId ?? null };
     });
-  });
-  const cdp = await ctx.newCDPSession(page);
-  // Reads WITHOUT user activation (a Playwright evaluate could itself activate the page).
-  const passive = async (expr) => {
-    const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, userGesture: false, awaitPromise: true });
-    if (r.exceptionDetails) throw new Error(`${expr}: ${r.exceptionDetails.text} ${r.exceptionDetails.exception?.description ?? ''}`);
-    return r.result.value;
+    P.luma = (post) => {
+      const v = document.querySelector(`article[data-post-id="${post}"] video`);
+      const c = document.createElement('canvas');
+      c.width = 32; c.height = 18;
+      const g = c.getContext('2d');
+      g.drawImage(v, 0, 0, 32, 18);
+      const d = g.getImageData(0, 0, 32, 18).data;
+      let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+      return s / (d.length / 4) / 3;
+    };
   };
-  const until = async (expr, what, ms = 10000) => {
-    const end = Date.now() + ms;
-    for (;;) {
-      if (await passive(expr)) return;
-      assert.ok(Date.now() < end, `timeout: ${what}`);
-      await new Promise((r) => setTimeout(r, 50));
-    }
+  await page.addInitScript(PROBE);
+  const cdpOf = async (p) => {
+    const cdp = await ctx.newCDPSession(p);
+    // Reads WITHOUT user activation (a Playwright evaluate could itself activate the page).
+    const passive = async (expr) => {
+      const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, userGesture: false, awaitPromise: true });
+      if (r.exceptionDetails) throw new Error(`${expr}: ${r.exceptionDetails.text} ${r.exceptionDetails.exception?.description ?? ''}`);
+      return r.result.value;
+    };
+    const until = async (expr, what, ms = 10000) => {
+      const end = Date.now() + ms;
+      for (;;) {
+        if (await passive(expr)) return;
+        assert.ok(Date.now() < end, `timeout: ${what}`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    };
+    return { passive, until };
   };
+  let { passive, until } = await cdpOf(page);
   await page.goto(`${origin}/`);
   await until("document.documentElement.dataset.otxBooted === '1'", 'boot');
   await until("window.__probe.vids.length === 3 && window.__probe.vids.every((v) => v.readyState >= 1)", 'three players with metadata');
-  const vids = () => passive('window.__probe.read()');
-  const byPost = async () => Object.fromEntries((await vids()).filter((v) => v.connected).map((v) => [v.post, v]));
+  let vids = () => passive('window.__probe.read()');
+  let byPost = async () => Object.fromEntries((await vids()).filter((v) => v.connected).map((v) => [v.post, v]));
   let v0 = await byPost();
   assert.deepEqual(Object.keys(v0).sort(), ['m-a', 'm-b', 'm-c']);
   for (const [post, v] of Object.entries(v0)) assert.equal(v.inCard, post, 'each player lives in its own feed card');
   assert.equal(await passive("document.documentElement.dataset.otxMedia"), 'media.mjs#createMediaController');
-  assert.equal(await passive('navigator.userActivation.hasBeenActive'), false);
-  assert.ok(Object.values(v0).every((v) => v.paused && v.muted && v.t === 0), 'nothing starts by itself');
-  assert.deepEqual(await passive('window.__probe.plays'), []);
-  assert.equal(await passive("document.querySelector('article[data-post-id=\"m-bad\"] video')"), null);
-  assert.match(await passive("document.querySelector('article[data-post-id=\"m-bad\"]').textContent"), /Média non pris en charge/);
+  assert.equal(await passive("document.querySelector('.otx-post.is-selected').dataset.postId"), 'm-a');
+  assert.equal(await passive("document.querySelector('article[data-post-id=\\\"m-bad\\\"] video')"), null);
+  assert.match(await passive("document.querySelector('article[data-post-id=\\\"m-bad\\\"]').textContent"), /Média non pris en charge/);
   const helpText = () => passive("document.querySelector('.otx-help').textContent");
   assert.match(await helpText(), /→ Vidéo, Son, Signet/);
   assert.doesNotMatch(await helpText(), /J’aime/);
-  ok('feed: one real <video> per allowed post inside its card, shipped controller, nothing playing or audible before any key');
+  // Honest refusal: the first post is a video, the document has no activation; the controller tried play()
+  // once with sound, Chromium refused it (default policy), nothing is faked, the card says so.
+  await until("/Lecture refusée/.test(document.querySelector('article[data-post-id=\\\"m-a\\\"] .otx-media-state').textContent)", 'refusal shown');
+  assert.equal(await passive('navigator.userActivation.hasBeenActive'), false);
+  assert.deepEqual(await passive('window.__probe.plays'), ['m-a'], 'one play() attempt at load');
+  assert.deepEqual(await passive('window.__probe.rejects'), ['m-a:NotAllowedError'], 'refused by Chromium itself (autoplay policy)');
+  await new Promise((r) => setTimeout(r, 700));
+  v0 = await byPost();
+  assert.ok(Object.values(v0).every((v) => v.paused && v.muted && v.t === 0), `refused: nothing plays or sounds ${JSON.stringify(v0)}`);
+  assert.deepEqual(await passive('window.__probe.plays'), ['m-a'], 'no retry without a gesture');
+  await page.screenshot({ path: path.join(shotDir, 'otx-play-refused.png') });
+  ok('initial load of a video feed without activation: one play() refused by Chromium, paused + muted + shown, no retry, no faked gesture');
 
   const k = (key) => page.keyboard.press(key);
   const levels = async () => {
@@ -474,97 +505,108 @@ try {
     }
     return best;
   };
+  // Exactly one element plays and is audible with its own tone; every other one is paused AND silent.
   const only = (lv, post, hz, msg) => {
     for (const [p, v] of Object.entries(lv)) {
       if (p === post) {
+        assert.ok(!v.paused && !v.muted, `${msg}: ${p} playing with sound`);
         assert.ok(v.rms > AUDIBLE, `${msg}: ${p} audible (${v.rms})`);
         assert.ok(Math.abs(v.hz - hz) < 25, `${msg}: ${p} plays its own ${hz} Hz track (${v.hz})`);
-      } else assert.ok(v.rms < SILENT, `${msg}: ${p} silent (${v.rms})`);
+      } else {
+        assert.ok(v.rms < SILENT, `${msg}: ${p} silent (${v.rms})`);
+        assert.ok(v.paused, `${msg}: ${p} paused`);
+      }
     }
   };
-  const none = (lv, msg) => { for (const [p, v] of Object.entries(lv)) assert.ok(v.rms < SILENT, `${msg}: ${p} (${v.rms})`); };
+  const none = (lv, msg) => { for (const [p, v] of Object.entries(lv)) { assert.ok(v.rms < SILENT, `${msg}: ${p} (${v.rms})`); assert.ok(v.paused, `${msg}: ${p} paused`); } };
+  const advancing = async (post, msg) => {
+    const t1 = (await byPost())[post].t;
+    await page.waitForTimeout(500);
+    const t2 = (await byPost())[post].t;
+    assert.ok(t2 > t1 + 0.2, `${msg}: ${post} playback advances (${t1} -> ${t2})`);
+    return t2;
+  };
   const focus = () => passive('(() => { const a = document.activeElement; return a.dataset.ctrl || a.dataset.choice || a.dataset.postId || a.className; })()');
   const plays = () => passive('window.__probe.plays.slice()');
 
-  // Start A with OK on its ▶ (the only way playback starts), then B the same way.
+  // First legitimate gesture: → (selection unchanged) -> exactly one retry on its keyup, with sound.
+  await k('ArrowRight');
+  assert.equal(await focus(), 'media');
+  await until("!document.querySelector('article[data-post-id=\\\"m-a\\\"] video').paused", 'A playing after the first real key');
+  only(await levels(), 'm-a', 440, 'first real key: A starts audible');
+  await advancing('m-a', 'A');
+  assert.deepEqual(await plays(), ['m-a', 'm-a'], 'one retry');
+  await k('ArrowLeft'); // focus post <-> controls: same selection, no restart
+  only(await levels(), 'm-a', 440, 'A after ← (focus back on the post)');
+  assert.deepEqual(await plays(), ['m-a', 'm-a']);
+  ok('refusal: the first real key retries once (no faked gesture); A starts with sound, advances; a focus change never calls play()');
+
+  // ↓ / ↑ with no OK: the selected clip starts with sound; the previous one is muted and paused.
+  await k('ArrowDown');
+  let lv = await levels();
+  only(lv, 'm-b', 660, 'one ↓: B starts audible');
+  const tA = lv['m-a'].t;
+  await advancing('m-b', 'B');
+  await k('ArrowUp');
+  lv = await levels();
+  only(lv, 'm-a', 440, 'one ↑: A back with its sound');
+  assert.ok(lv['m-a'].t >= tA, `A resumes where it was paused (${tA} -> ${lv['m-a'].t})`);
+  await advancing('m-a', 'A again');
+  const lumaA = await passive("window.__probe.luma('m-a')");
+  assert.ok(lumaA > 20, `decoded frame in A's card (luma ${lumaA})`);
+  await k('ArrowDown'); await k('ArrowDown');
+  only(await levels(), 'm-c', 330, 'C selected: C starts audible');
+  await k('ArrowDown');
+  none(await levels(), 'text post: silence, every video paused');
+  await k('ArrowDown');
+  none(await levels(), 'refused-origin post: silence');
+  assert.deepEqual(await plays(), ['m-a', 'm-a', 'm-b', 'm-a', 'm-b', 'm-c'], 'exactly one play() per selection of a video post');
+  ok('↓ ↑ only, zero OK: the selected clip starts with sound (440/660/330 Hz per element), the previous is muted and paused; text post = silence');
+
+  // Fast scrolling: back-to-back keys, no wait between them; only the final selection plays.
+  for (const key of ['ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowUp', 'ArrowDown']) await k(key);
+  assert.equal(await passive("document.querySelector('.otx-post.is-selected').dataset.postId"), 'm-b');
+  lv = await levels();
+  only(lv, 'm-b', 660, 'after fast scrolling');
+  assert.equal(Object.values(lv).filter((v) => !v.paused).length, 1, 'one element playing');
+  assert.doesNotMatch(await passive("document.querySelector('.otx-lane').textContent"), /Lecture refusée/, 'an interrupted play() is not reported as a refusal');
+  await page.screenshot({ path: path.join(shotDir, 'otx-feed-selection-play-1080p.png') });
+  assert.deepEqual(pngSize(path.join(shotDir, 'otx-feed-selection-play-1080p.png')), [1920, 1080]);
+  ok('fast scrolling (7 back-to-back arrows): exactly one element plays, the final selection, with its own sound');
+
+  // Manual pause holds while the selection is unchanged (controls focus, re-render), not across a new selection.
   await k('ArrowRight');
   assert.equal(await focus(), 'media');
   await k('Enter');
-  await until("!document.querySelector('article[data-post-id=\"m-a\"] video').paused", 'A playing');
-  only(await levels(), 'm-a', 440, 'A started: its sound follows without the Son control');
-  await k('ArrowLeft'); // focus post <-> controls: same selection, sound stays
-  only(await levels(), 'm-a', 440, 'A after ← (focus back on the post)');
-  await k('ArrowDown');
-  let lv = await levels();
-  none(lv, 'B selected, B not started');
-  assert.equal(lv['m-a'].paused, false, 'A keeps playing (muted) when left');
-  assert.equal(lv['m-b'].paused, true, 'B never started by an arrow');
-  await k('ArrowRight');
-  await k('Enter');
-  await until("!document.querySelector('article[data-post-id=\"m-b\"] video').paused", 'B playing');
-  only(await levels(), 'm-b', 660, 'B started');
-  await k('ArrowLeft');
-  assert.deepEqual(await plays(), ['m-a', 'm-b']);
-  ok('playback starts only from OK on ▶ (one play() per press); the started track becomes audible, a left track keeps playing muted');
-
-  // The discriminating step: both already playing, ONE arrow between them, no OK.
+  await until("document.querySelector('article[data-post-id=\\\"m-b\\\"] video').paused", 'B paused by OK');
+  const nPlays = (await plays()).length;
+  await k('ArrowRight'); await k('ArrowRight'); await k('ArrowLeft'); await k('ArrowLeft'); await k('ArrowLeft');
+  assert.equal(await focus(), 'm-b');
   lv = await levels();
-  assert.ok(!lv['m-a'].paused && !lv['m-b'].paused, 'two tracks already playing');
-  only(lv, 'm-b', 660, 'before the arrow');
-  await k('ArrowUp');
-  lv = await levels();
-  only(lv, 'm-a', 440, 'one ↑: A audible, B silent');
-  assert.ok(!lv['m-b'].paused, 'B still playing');
-  await k('ArrowDown');
-  lv = await levels();
-  only(lv, 'm-b', 660, 'one ↓: B audible, A silent');
-  assert.ok(!lv['m-a'].paused, 'A still playing');
-  assert.deepEqual(await plays(), ['m-a', 'm-b'], 'arrows never call play()');
-  const feedLuma = await passive(`(() => { const v = document.querySelector('article[data-post-id="m-b"] video'); const c = document.createElement('canvas');
-    c.width = 32; c.height = 18; const g = c.getContext('2d'); g.drawImage(v, 0, 0, 32, 18); const d = g.getImageData(0, 0, 32, 18).data;
-    let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2]; return s / (d.length / 4) / 3; })()`);
-  assert.ok(feedLuma > 20, `decoded frame in the feed card (luma ${feedLuma})`);
-  await passive(`(() => { const d = document.createElement('div'); d.id = 'otx-shot-mark';
-    d.textContent = 'DÉMO · fixture locale, contenus fictifs';
-    d.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);z-index:99;padding:10px 28px;border-radius:12px;background:#ffc35a;color:#1a1200;font:700 30px system-ui';
-    document.body.append(d); return true; })()`);
-  const box = await passive(`(() => { const a = document.querySelector('.otx-post.is-selected').getBoundingClientRect();
-    return { top: a.top, bottom: a.bottom, min: document.querySelector('.otx-head').getBoundingClientRect().bottom, max: document.querySelector('.otx-help').getBoundingClientRect().top }; })()`);
-  assert.ok(box.top >= box.min - 1 && box.bottom <= box.max + 1, `selected video post fully on screen ${JSON.stringify(box)}`);
-  const shot = path.join(shotDir, 'otx-feed-two-tracks-1080p-DEMO.png');
-  await page.screenshot({ path: shot });
-  await passive("document.getElementById('otx-shot-mark').remove()");
-  assert.deepEqual(pngSize(shot), [1920, 1080]);
-  ok('two tracks already playing: a single ↑ or ↓ swaps which one is audible (440 Hz vs 660 Hz measured per element), no OK, no play()');
-
-  await k('ArrowDown'); // C: allowed video, never started
-  lv = await levels();
-  none(lv, 'C selected, paused');
-  assert.equal(lv['m-c'].paused, true);
-  assert.equal(lv['m-c'].t, 0);
-  assert.equal(lv['m-c'].muted, true);
-  assert.ok(!lv['m-a'].paused && !lv['m-b'].paused);
-  await k('ArrowUp');
-  only(await levels(), 'm-b', 660, 'back on B');
-  assert.deepEqual(await plays(), ['m-a', 'm-b']);
-  ok('a paused video is never started nor unmuted by selection');
+  none(lv, 'manual pause kept across focus changes');
+  assert.equal((await plays()).length, nPlays, 'no play() after a manual pause while selected');
+  await k('ArrowUp'); await k('ArrowDown');
+  only(await levels(), 'm-b', 660, 'reselected: B starts again');
+  ok('manual pause (OK on ❚❚) holds while B stays selected (focus moves, re-renders); a new selection starts it again');
 
   // Voluntary mute with the Son control, kept for that post across navigation.
   await k('ArrowRight'); await k('ArrowRight');
   assert.equal(await focus(), 'sound');
   await k('Enter');
   lv = await levels();
-  none(lv, 'B muted by the viewer');
-  assert.equal(lv['m-b'].paused, false);
-  assert.match(await passive("document.querySelector('article[data-post-id=\"m-b\"] .otx-act[data-ctrl=\"sound\"]').textContent"), /Son coupé/);
+  for (const v of Object.values(lv)) assert.ok(v.rms < SILENT, `B muted by the viewer: ${v.post} silent`);
+  assert.equal(lv['m-b'].paused, false, 'muting keeps the picture playing');
+  assert.match(await passive("document.querySelector('article[data-post-id=\\\"m-b\\\"] .otx-act[data-ctrl=\\\"sound\\\"]').textContent"), /Son coupé/);
   await k('ArrowLeft'); await k('ArrowLeft'); await k('ArrowUp');
   only(await levels(), 'm-a', 440, 'A after B was muted by hand');
   await k('ArrowDown');
-  none(await levels(), 'B stays muted when coming back');
+  lv = await levels();
+  for (const v of Object.values(lv)) assert.ok(v.rms < SILENT, `B stays muted when coming back: ${v.post} silent`);
+  assert.deepEqual([lv['m-b'].paused, lv['m-b'].muted, lv['m-a'].paused], [false, true, true], 'B plays muted, A paused');
   await k('ArrowRight'); await k('ArrowRight'); await k('Enter');
   only(await levels(), 'm-b', 660, 'B sound given back by hand');
   await k('ArrowLeft'); await k('ArrowLeft');
-  ok('voluntary mute: the Son control mutes the selected track, the choice survives ↑ ↓, a second OK gives it back');
+  ok('voluntary mute: Son mutes the selected track, the choice survives ↑ ↓ (B restarts muted), a second OK gives it back');
 
   // J’aime closed by capabilities (like:false), Signet open (bookmark:true).
   await k('ArrowRight'); await k('ArrowRight'); await k('ArrowRight');
@@ -572,18 +614,19 @@ try {
   assert.match(await helpText(), /J’aime indisponible : le service X connecté ne le permet pas/);
   const likeBefore = sc.actions.length;
   await k('Enter');
-  await until("/rien n’a été envoyé/.test(document.querySelector('article[data-post-id=\"m-b\"] .otx-note').textContent)", 'like refused locally');
+  await until("/rien n’a été envoyé/.test(document.querySelector('article[data-post-id=\\\"m-b\\\"] .otx-note').textContent)", 'like refused locally');
   await k('ArrowRight');
   await k('Enter');
-  await until("document.querySelector('article[data-post-id=\"m-b\"] .otx-act[data-kind=\"bookmark\"]').dataset.state === 'on'", 'bookmark on');
+  await until("document.querySelector('article[data-post-id=\\\"m-b\\\"] .otx-act[data-kind=\\\"bookmark\\\"]').dataset.state === 'on'", 'bookmark on');
   assert.deepEqual(sc.actions.slice(likeBefore).map((a) => a.body), [{ postId: 'm-b', kind: 'bookmark', desired: true }]);
   for (let n = 0; n < 4; n++) await k('ArrowLeft');
   assert.equal(await focus(), 'm-b');
   only(await levels(), 'm-b', 660, 'B still audible after the action controls');
-  ok('capabilities {like:false, bookmark:true}: J’aime shows its reason and sends nothing, Signet sends exactly one POST');
+  ok('capabilities {like:false, bookmark:true}: J’aime shows its reason and sends nothing, Signet sends exactly one POST; no account action from selection');
 
   // Detail: the SAME element moves in, keeps playing and its sound; held OK = one toggle.
   const idxB = (await vids()).find((v) => v.post === 'm-b' && v.connected).i;
+  const playsBeforeDetail = (await plays()).length;
   await k('Enter');
   await until('!!document.querySelector(".otx-detail:not([hidden]) video")', 'detail open');
   lv = await levels();
@@ -600,7 +643,7 @@ try {
   await k('Enter');
   await until(`!window.__probe.vids[${idxB}].paused`, 'B resumed');
   only(await levels(), 'm-b', 660, 'B resumed in the detail');
-  assert.deepEqual(await plays(), ['m-a', 'm-b', 'm-b']);
+  assert.equal((await plays()).length, playsBeforeDetail + 1, 'only the explicit OK called play() in the detail');
   await page.keyboard.down('Escape');
   await page.keyboard.down('Escape');
   await page.keyboard.up('Escape');
@@ -609,15 +652,17 @@ try {
   assert.deepEqual([back.inDetail, back.inCard, back.paused], [false, 'm-b', false], 'moved back into its card, still playing');
   assert.equal(await focus(), 'm-b');
   only(lv, 'm-b', 660, 'B back in the feed');
+  assert.equal((await plays()).length, playsBeforeDetail + 1, 'opening/closing the detail never restarts');
   ok('detail ↔ feed: one element persists across the switch, keeps playing and its sound; held OK = one toggle; Retour = one step');
 
-  // Actualiser: cards rebuilt, playing elements kept.
-  await k('ArrowUp'); await k('ArrowUp');
+  // Actualiser: the refresh zone deselects (silence + pause); cards rebuilt around the same elements.
+  await k('ArrowUp');
+  only(await levels(), 'm-a', 440, 'A');
+  await k('ArrowUp');
   assert.equal(await focus(), 'otx-refresh is-focus');
-  lv = await levels();
-  none(lv, 'refresh zone: no post selected');
-  assert.ok(!lv['m-a'].paused && !lv['m-b'].paused);
+  none(await levels(), 'refresh zone: no post selected');
   const feeds = sc.log.filter((l) => l.path === '/api/x/feed').length;
+  const playsBeforeReload = (await plays()).length;
   await k('Enter');
   for (const end = Date.now() + 5000; sc.log.filter((l) => l.path === '/api/x/feed').length < feeds + 1;) {
     assert.ok(Date.now() < end, 'Actualiser requested the feed');
@@ -625,35 +670,105 @@ try {
   }
   await until('document.querySelector(".otx").dataset.screen === "ready"', 'ready after reload');
   assert.equal(sc.log.filter((l) => l.path === '/api/x/feed').length, feeds + 1);
-  v0 = await byPost();
   assert.equal((await vids()).length, 3, 'reload created no new element');
-  assert.ok(!v0['m-a'].paused && !v0['m-b'].paused, 'still playing after the reload');
+  none(await levels(), 'after the reload, still on Actualiser');
+  assert.equal((await plays()).length, playsBeforeReload, 'reload never starts a video');
   await k('ArrowDown');
   only(await levels(), 'm-a', 440, 'A after Actualiser');
-  ok('Actualiser: cards rebuilt around the same playing elements; sound follows the selection again');
+  ok('Actualiser: silence while on the refresh zone, same elements kept, no restart; ↓ starts the selected clip again');
 
-  // Exit question blocks the sound; Rester gives it back; Quitter X = handoff.
+  // Exit question mutes; Rester restores; Quitter X = handoff, and NO new player afterwards.
   await k('Escape');
   assert.equal(await focus(), 'stay');
-  none(await levels(), 'exit question: silence');
+  lv = await levels();
+  for (const v of Object.values(lv)) assert.ok(v.rms < SILENT, `exit question: ${v.post} silent`);
   await k('Enter');
   only(await levels(), 'm-a', 440, 'Rester: A audible again');
+  const playsBeforeExit = (await plays()).length;
   await k('Escape'); await k('ArrowRight');
   assert.equal(await focus(), 'leave');
+  const mediaReqBefore = sc.log.filter((l) => l.path.startsWith('/fixture-media/')).length;
   await k('Enter');
   assert.equal(await passive('window.__exits'), 1);
   // networkState reaches EMPTY at the next stable state after load(): bounded wait, then exact check
-  await until('window.__probe.vids.slice(0, 3).every((v) => v.networkState === 0)',
-    `unloaded players reach NETWORK_EMPTY ${JSON.stringify((await vids()).slice(0, 3))}`, 3000);
+  await until('window.__probe.vids.every((v) => v.networkState === 0)',
+    `unloaded players reach NETWORK_EMPTY ${JSON.stringify(await vids())}`, 3000);
   const all = await vids();
-  const old = all.slice(0, 3);
-  for (const v of old) assert.deepEqual([v.muted, v.paused, v.hasSrc, v.net, v.connected], [true, true, false, 0, false], `handoff unloads ${v.post}`);
-  const fresh = all.filter((v) => v.connected);
-  assert.deepEqual(fresh.map((v) => v.post).sort(), ['m-a', 'm-b', 'm-c']);
-  assert.ok(fresh.every((v) => v.paused && v.muted), 'fresh players stay paused and muted');
-  none(await levels(), 'after Quitter X');
-  assert.deepEqual(await plays(), ['m-a', 'm-b', 'm-b']);
-  ok('exit: question mutes, Rester restores, Quitter X mutes + pauses + unloads every player (handoff) before the exit event');
+  assert.equal(all.length, 3, 'no new <video> element after Quitter X');
+  for (const v of all) assert.deepEqual([v.muted, v.paused, v.hasSrc, v.net, v.connected], [true, true, false, 0, false], `handoff unloads ${v.post}`);
+  assert.equal(await passive("document.querySelectorAll('video').length"), 0);
+  await page.waitForTimeout(800);
+  assert.equal(sc.log.filter((l) => l.path.startsWith('/fixture-media/')).length, mediaReqBefore, 'no media request after Quitter X');
+  assert.equal((await plays()).length, playsBeforeExit, 'no play() at exit');
+  ok('exit: question mutes, Rester restores, Quitter X mutes + pauses + unloads every player; no new player, no media request afterwards');
+  await page.close();
+
+  // ---------- « X · Essai » (/x-trial/): the installable demo with its ORIGINAL shipped clips, at rest.
+  // Path: first post = text (silence) -> ↓ Aurore audible -> ↓ Lac audible -> ↑ Aurore back, sound and picture. Zero OK.
+  page = await ctx.newPage();
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  await page.addInitScript(PROBE);
+  ({ passive, until } = await cdpOf(page));
+  const reqBefore = sc.log.length;
+  await page.goto(`${origin}/x-trial/`);
+  await until("document.documentElement.dataset.otxBooted === '1' && document.documentElement.dataset.otxTrial === '1'", 'trial boot');
+  await until("window.__probe.vids.length === 2 && window.__probe.vids.every((v) => v.readyState >= 1)", 'two shipped clips with metadata');
+  vids = () => passive('window.__probe.read()');
+  byPost = async () => Object.fromEntries((await vids()).filter((v) => v.connected).map((v) => [v.post, v]));
+  assert.match(await passive("document.querySelector('.otx-badge').textContent"), /DÉMO/);
+  assert.equal(await passive("document.querySelector('.otx-post.is-selected').dataset.postId"), 'demo-1');
+  assert.equal(await passive('navigator.userActivation.hasBeenActive'), false);
+  v0 = await byPost();
+  assert.deepEqual(Object.keys(v0).sort(), ['demo-clip-a', 'demo-clip-b']);
+  assert.ok(Object.values(v0).every((v) => v.paused && v.muted && v.t === 0), 'clips at rest');
+  assert.deepEqual(await passive('window.__probe.plays'), [], 'text post first: no play() at load');
+  const clipReqs = sc.log.slice(reqBefore).filter((l) => l.path.startsWith('/x-trial/demo-media/')).map((l) => l.path);
+  assert.ok(clipReqs.includes('/x-trial/demo-media/clip-a-aurore.webm') && clipReqs.includes('/x-trial/demo-media/clip-b-lac.webm'), 'the shipped clips are served by the trial route');
+  // Track/signal check on the exact shipped files (no generated stand-in).
+  for (const f of ['clip-a-aurore.webm', 'clip-b-lac.webm']) {
+    const pr = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,channels', '-of', 'json', path.join(REPO, 'apps/x-tv/web/demo-media', f)]).toString());
+    assert.deepEqual(pr.streams.map((s) => s.codec_type).sort(), ['audio', 'video'], `${f}: one audio + one video track`);
+  }
+  let keys = [];
+  const tk = async (key) => { keys.push(key); await page.keyboard.press(key); };
+  await tk('ArrowDown');
+  lv = await levels();
+  only(lv, 'demo-clip-a', 440, 'trial ↓ Aurore');
+  await advancing('demo-clip-a', 'Aurore');
+  await tk('ArrowDown');
+  lv = await levels();
+  only(lv, 'demo-clip-b', 660, 'trial ↓ Lac (Aurore cut and paused first)');
+  const tAur = lv['demo-clip-a'].t;
+  await advancing('demo-clip-b', 'Lac');
+  await tk('ArrowUp');
+  lv = await levels();
+  only(lv, 'demo-clip-a', 440, 'trial ↑ Aurore back with its sound');
+  assert.ok(lv['demo-clip-a'].t >= tAur, 'Aurore resumes');
+  await advancing('demo-clip-a', 'Aurore again');
+  const lumaAur = await passive("window.__probe.luma('demo-clip-a')");
+  assert.ok(lumaAur > 20, `Aurore picture decoded (luma ${lumaAur})`);
+  await page.screenshot({ path: path.join(shotDir, 'otx-trial-aurore-1080p-DEMO.png') });
+  assert.deepEqual(keys, ['ArrowDown', 'ArrowDown', 'ArrowUp'], 'zero OK');
+  assert.deepEqual(await passive('window.__probe.plays'), ['demo-clip-a', 'demo-clip-b', 'demo-clip-a']);
+  assert.deepEqual(await passive('window.__probe.rejects'), [], 'no play() refused after real keys');
+  await tk('ArrowUp');
+  none(await levels(), 'trial ↑ to the text post: silence');
+  ok('X · Essai with the original clips: text first = silence; ↓ Aurore audible, ↓ Lac audible (Aurore paused), ↑ Aurore back with sound and picture; zero OK');
+
+  // Quitter X in the trial: the page goes to /tv; no player created, no clip requested after the exit.
+  await tk('ArrowDown');
+  only(await levels(), 'demo-clip-a', 440, 'Aurore before leaving');
+  await tk('Escape'); await tk('ArrowRight');
+  const nVideosBefore = await passive('window.__probe.vids.length');
+  const logBefore = sc.log.length;
+  await page.keyboard.press('Enter');
+  await page.waitForURL(`${origin}/tv`);
+  await page.waitForSelector('#tv-home');
+  await page.waitForTimeout(500);
+  const after = sc.log.slice(logBefore).map((l) => l.path);
+  assert.deepEqual(after.filter((p) => p.startsWith('/x-trial/')), [], `no trial request after Quitter X: ${JSON.stringify(after)}`);
+  assert.equal(nVideosBefore, 2);
+  ok('X · Essai: Quitter X goes to /tv with no new player and no clip request');
   await page.close();
   assert.deepEqual(offOrigin, []);
   assert.ok(!sc.log.some((l) => l.path.includes('evil')));

@@ -14,15 +14,23 @@ const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MUTANTS = [
   ['media.mjs supprimé (module désactivé)', 'media.mjs', null, null],
   ['repli silencieux : contrôleur inerte à la place de media.mjs', 'app.mjs',
-    'const newController = () => createMediaController({ window, document, onChange: queueRender });',
+    'const newController = () => createMediaController({ window, document, onChange: queueRender, playOnSelect: true });',
     'const newController = () => ({ register: () => () => {}, select() {}, setBlocked() {}, refresh() {}, toggleSound() { return null; }, state: () => ({}), exit: () => ({}) });'],
   ['sélection jamais transmise au contrôleur', 'app.mjs',
     'if (sel !== mSel) { mSel = sel; media.select(sel); } else media.refresh();', 'media.refresh();'],
   ['lecteur seulement dans le détail (pas dans le fil)', 'app.mjs',
     'else if (!(detailSlot && rec.el.parentNode === detailSlot)) box.append(rec.el);', 'else if (false) box.append(rec.el);'],
-  ['démarrage forcé à la sélection', 'app.mjs',
-    "const blocked = nav.view === 'exit';",
-    "const blocked = nav.view === 'exit'; if (sel != null && vids.get(sel) && vids.get(sel).el && vids.get(sel).el.paused) vids.get(sel).el.play().catch(() => {});"],
+  ['sélection sans démarrage (playOnSelect absent)', 'app.mjs', 'onChange: queueRender, playOnSelect: true });', 'onChange: queueRender });'],
+  ['précédente coupée mais pas mise en pause', 'media.mjs',
+    'if (!el.paused) { try { el.pause(); } catch (e) { /* élément détaché */ } emit(', 'if (false) { try { el.pause(); } catch (e) { /* élément détaché */ } emit('],
+  ['redémarrage à chaque rendu (pause manuelle ignorée)', 'media.mjs',
+    'if (playOnSelect && owed != null && owed === selected && d.track && f.video) {', 'if (playOnSelect && selected != null && d.track && f.video && f.video.paused) {'],
+  ['refus : aucun nouvel essai au premier geste réel', 'media.mjs',
+    'if (refused && refused.seq === selSeq && refused.post === selected) { refused = null; owed = selected; }', ''],
+  ['refus : repli en lecture muette', 'media.mjs',
+    'setMuted(v, true);\n      managed.delete(v);\n      refused = { post, seq };', 'setMuted(v, true); v.play();\n      managed.delete(v);\n      refused = { post, seq };'],
+  ['sourdine volontaire ignorée au démarrage', 'media.mjs', 'const sound = !overrides.has(post);', 'const sound = true;'],
+  ['Quitter X recrée des lecteurs', 'app.mjs', "if (closed) return { el: null, url: p.media.url, off: () => {}, closed: true };", ''],
   ['détail : autre élément que celui du fil', 'app.mjs',
     'else if (rec && rec.el) slot.append(rec.el); // synchronous move: no pause',
     "else if (rec && rec.el) { const c = document.createElement('video'); c.src = rec.url; c.muted = true; slot.append(c); }"],
@@ -42,6 +50,11 @@ const MUTANTS = [
 function copyWeb(dir) {
   const dst = path.join(dir, 'apps', 'x-tv', 'web'); // same depth as the repo: SHOT_DIR check stays meaningful
   fs.cpSync(WEB, dst, { recursive: true });
+  // the fixture mirrors the « X · Essai » route from these two pieces of scripts/pi4
+  const pi4 = path.resolve(WEB, '../../../scripts/pi4');
+  fs.cpSync(path.join(pi4, 'ui', 'x-trial'), path.join(dir, 'scripts', 'pi4', 'ui', 'x-trial'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'scripts', 'pi4', 'opentv_pi'), { recursive: true });
+  fs.copyFileSync(path.join(pi4, 'opentv_pi', 'xtrial.py'), path.join(dir, 'scripts', 'pi4', 'opentv_pi', 'xtrial.py'));
   return dst;
 }
 
@@ -62,7 +75,7 @@ try {
   console.log(`${base.status === 0 ? 'ok    ' : 'ÉCHEC '} original (copie) : ${base.passed} vérifications`);
   if (base.status !== 0) { console.log(base.first); process.exit(2); }
   MUTANTS.forEach(([name, file, from, to], i) => {
-    if (filter && !name.includes(filter)) return;
+    if (filter && !filter.split('|').some((f) => name.includes(f))) return; // `a|b` = several names
     const web = copyWeb(path.join(root, `m${i}`));
     const f = path.join(web, file);
     if (from === null) fs.rmSync(f);

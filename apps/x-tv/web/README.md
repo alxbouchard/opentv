@@ -13,7 +13,7 @@ Nouveau client de salon, écrit depuis zéro. Ce n’est ni l’extension `scrip
 
 | Touche | Fil | Actions (→) | Détail (OK) |
 |---|---|---|---|
-| ↑ ↓ | publication précédente/suivante (↑ sur la première : Actualiser) ; le son suit la vidéo en lecture du post sélectionné | change de publication, revient au post | — |
+| ↑ ↓ | publication précédente/suivante (↑ sur la première : Actualiser) ; la vidéo du post sélectionné démarre avec le son, la précédente est mise en pause | change de publication, revient au post | — |
 | → / ← | → contrôles du post : ▶ Vidéo, Son (si vidéo), J’aime, Signet | parcourt les contrôles, ← sur le premier → post | mêmes contrôles |
 | OK | ouvre le détail | une seule action par pression, maintien compris | lecture/pause, son ou action |
 | Retour | demande « Quitter X ? » (Rester par défaut) | revient au post | revient au même post du fil |
@@ -37,11 +37,13 @@ La sortie est explicite : seul **Quitter X** appelle `onExit` (par défaut évé
 
 ## Vidéo et son
 
-- Chaque vidéo autorisée est **un** vrai `<video>` dans la carte du post, dans le fil. Elle ne démarre jamais seule (`autoplay` faux, aucun `play()` sur une flèche) : seul OK sur ▶ lance ou met en pause.
-- Le contrôleur rend audible la vidéo **déjà en lecture** du post sélectionné et coupe la précédente, sur ↑ ↓ seulement, après un geste réel (politique de lecture par défaut de Chromium, jamais contournée). Une vidéo quittée continue de jouer, muette.
-- **Son** (contrôle du post) coupe/rétablit le son de ce post ; le choix tient quand on revient.
-- Persistance : → (contrôles), OK (détail : le même élément y est déplacé puis ramené par Retour) et **Actualiser** gardent les éléments en lecture. La zone Actualiser désélectionne (silence) ; la question « Quitter X ? » coupe le son, **Rester** le rend.
-- **Quitter X** : `exit({handoff:true})` coupe, met en pause et décharge chaque lecteur avant l’événement de sortie (restitution du périphérique audio pour Regarder ; délai propre de Chromium, voir `../audio/README.md`).
+- Chaque vidéo autorisée est **un** vrai `<video>` dans la carte du post, dans le fil (attribut `autoplay` jamais posé).
+- **Lecture à la sélection** (contrôleur `playOnSelect: true`) : quand ↑ ↓ sélectionne un post vidéo, la vidéo précédente est coupée **puis mise en pause**, puis celle du post choisi démarre aussitôt **son actif**, sans OK. Une seule vidéo joue à la fois. Post texte, zone Actualiser, Quitter X : silence, tout en pause. Un seul `play()` par changement de sélection : focus des contrôles (→ ←), rendu, détail, Actualiser ou question de sortie ne relancent jamais.
+- OK sur ▶/❚❚ met en pause ou reprend à la main ; une pause manuelle tient tant que la sélection ne change pas (re-sélectionner le post le relance).
+- **Refus honnête** : si Chromium refuse `play()` (politique de lecture par défaut, jamais contournée, p. ex. fil dont le premier post est une vidéo, au chargement sans activation), la vidéo reste en pause et muette, la carte affiche « Lecture refusée · une touche la relance », et un seul nouvel essai a lieu au premier vrai geste si la sélection n'a pas changé. Aucun geste n'est fabriqué ; le `play()` interrompu par une sélection plus récente (défilement rapide) n'est pas un refus.
+- **Son** (contrôle du post) coupe/rétablit le son de ce post ; le choix tient quand on revient (la vidéo redémarre alors muette).
+- Persistance : → (contrôles) et OK (détail : le même élément y est déplacé puis ramené par Retour) gardent la lecture ; **Actualiser** garde les mêmes éléments (aucun redémarrage). La zone Actualiser désélectionne (silence, pause) ; la question « Quitter X ? » coupe le son, **Rester** le rend.
+- **Quitter X** : `exit({handoff:true})` coupe, met en pause et décharge chaque lecteur avant l’événement de sortie (restitution du périphérique audio pour Regarder ; délai propre de Chromium, voir `../audio/README.md`). Aucun nouveau lecteur n’est créé ensuite dans la page (ni `<video>`, ni requête média).
 - Médias autorisés : `.mp4` / `.webm`, même origine ou `https://video.twimg.com` (aligné sur la CSP de `index.html`). Tout autre lien affiche « Média non pris en charge » et n’est jamais chargé.
 
 ## Vérifier
@@ -52,4 +54,4 @@ PLAYWRIGHT=/chemin/node_modules/playwright CHROME=/chemin/chromium SHOT_DIR=/hor
 PLAYWRIGHT=… CHROME=… node apps/x-tv/web/test/negative-controls.mjs   # chaque mutant doit faire échouer l’e2e
 ```
 
-L’e2e lance un vrai Chromium (politique de lecture par défaut, vérifiée sur la ligne de commande, `--mute-audio`) sur la fixture locale `test/fixture-server.mjs` (publications fictives, 127.0.0.1) qui sert le client **assemblé**, `media.mjs` compris. Il génère des clips VP9/Opus (mire + 440/660/330 Hz) avec `ffmpeg` dans un dossier temporaire, mesure le niveau et la fréquence dominante **par élément** `<video>` (analyseur non relié à la sortie), et écrit les captures PNG dans `SHOT_DIR` (refusé dans le dépôt). `negative-controls.mjs` applique chaque mutation à une copie jetable de `web/`. À lancer sous le verrou Chromium partagé. Une fixture ne prouve ni la télécommande physique, ni le son sur la TV, ni le vrai compte, ni la persistance côté X.
+L’e2e lance un vrai Chromium (politique de lecture par défaut, vérifiée sur la ligne de commande, `--mute-audio`) sur la fixture locale `test/fixture-server.mjs` (publications fictives, 127.0.0.1) qui sert le client **assemblé**, `media.mjs` compris. Il génère des clips VP9/Opus (mire + 440/660/330 Hz) avec `ffmpeg` dans un dossier temporaire, mesure le niveau et la fréquence dominante **par élément** `<video>` (analyseur non relié à la sortie), l’avance de `currentTime`, l’exclusivité (une seule vidéo hors pause), le refus réel de `play()` au chargement sans activation (`NotAllowedError` relevé par une sonde passive, lecture CDP `userGesture:false`), le défilement rapide et la sortie sans nouveau lecteur. Il rejoue aussi **« X · Essai »** (`/x-trial/`, même liste fermée et même CSP que `scripts/pi4/opentv_pi/xtrial.py`, `trial.mjs` livré) avec les **clips d’origine** de `demo-media/`, au repos : ↓ Aurore audible, ↓ Lac audible (Aurore en pause), ↑ Aurore revient avec son et image, zéro OK. Il écrit les captures PNG dans `SHOT_DIR` (refusé dans le dépôt). `negative-controls.mjs` applique chaque mutation à une copie jetable de `web/`. À lancer sous le verrou Chromium partagé. Une fixture ne prouve ni la télécommande physique, ni le son sur la TV, ni le vrai compte, ni la persistance côté X.

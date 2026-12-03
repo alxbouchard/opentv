@@ -1,7 +1,9 @@
 // Faux DOM minimal et déterministe pour les tests Node de media.mjs.
 // - volumechange/play/pause sont mis en file comme des tâches (comme dans un navigateur) et livrés par flush() ;
-// - toute écriture de `volume`, tout appel à play() est journalisé (le contrôleur ne doit jamais en faire) ;
-// - `policy` simule Chromium : démuter une vidéo en lecture sans activation du document la met en pause.
+// - toute écriture de `volume`, tout appel à play() est journalisé (mode par défaut : le contrôleur n'en fait jamais ;
+//   mode playOnSelect : un seul play() par changement de sélection) ;
+// - `policy` simule Chromium : démuter une vidéo en lecture sans activation du document la met en pause, et play()
+//   d'une vidéo NON muette sans activation est refusé (NotAllowedError, vidéo laissée en pause).
 
 export class Target {
   constructor() { this._l = []; }
@@ -74,7 +76,17 @@ export function createEnv({ width = 1920, height = 1080, activated = false } = {
     }
     get volume() { return this._volume; }
     set volume(x) { journal.push({ v: this.name, op: "volume" }); this._volume = x; task(this, "volumechange"); }
-    play() { journal.push({ v: this.name, op: "play" }); this.paused = false; task(this, "play"); return Promise.resolve(); }
+    play() {
+      journal.push({ v: this.name, op: "play" });
+      if (!this._muted && !win.navigator.userActivation.hasBeenActive) {
+        journal.push({ v: this.name, op: "play-refused" });
+        const e = new Error("play() refusé sans activation");
+        e.name = "NotAllowedError";
+        return Promise.reject(e);
+      }
+      if (this.paused) { this.paused = false; task(this, "play"); }
+      return Promise.resolve();
+    }
     pause() { journal.push({ v: this.name, op: "pause" }); if (!this.paused) { this.paused = true; task(this, "pause"); } }
     load() { journal.push({ v: this.name, op: "load" }); task(this, "emptied"); }
     removeAttribute(a) { if (a === "src") { journal.push({ v: this.name, op: "unsrc" }); this.src = ""; } }

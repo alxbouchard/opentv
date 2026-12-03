@@ -3,7 +3,7 @@
  * Module ES autonome, sans dépendance, pour le Chromium du kiosque (ES2022). Ce n'est PAS un patch de l'extension
  * x-tv-extension : le nouveau client possède son DOM et DÉCLARE ses vidéos au contrôleur.
  *
- * Contrat (ce que le contrôleur fait) :
+ * Contrat par défaut (`playOnSelect` absent ; ce que le contrôleur fait) :
  *  - La vidéo PROPRE du post sélectionné, déjà EN LECTURE, devient audible automatiquement (sans OK) : seule écriture
  *    = `muted = false` de CETTE vidéo. Une vidéo en pause n'est jamais démarrée ni démutée ; elle le sera si elle se
  *    met à jouer pendant qu'elle reste la cible.
@@ -12,7 +12,7 @@
  *  - Jamais de vidéo d'un post voisin ni d'un post cité (rôle « quoted ») ; zéro ou plusieurs vidéos propres = rien.
  *  - Geste manuel respecté : un son coupé par l'utilisateur (bouton son de l'UI via `toggleSound()`, contrôle natif ou
  *    toute écriture extérieure) garde CE post muet pour la vie du contrôleur ; un son remis à la main lève ce choix.
- *  - Jamais play(), volume, autoplay, permission, drapeau ni réglage global. Le son n'est activé qu'après un geste réel
+ *  - Jamais play() (sauf mode `playOnSelect` ci-dessous), volume, autoplay, permission, drapeau ni réglage global. Le son n'est activé qu'après un geste réel
  *    reçu par le document (navigator.userActivation.hasBeenActive). Si Chromium met malgré tout la vidéo en pause à
  *    l'activation du son, le son est re-coupé et rien n'est relancé jusqu'au prochain geste réel.
  *  - Sortie sûre : `exit()` coupe tout son géré, détache les écouteurs, lâche les références ; `exit({handoff:true})`
@@ -20,8 +20,21 @@
  *    au plus tôt. La disponibilité réelle de la sortie HDMI reste à vérifier côté lecteur
  *    (apps/x-tv/audio/hdmi_handoff.py) : une page ne peut pas savoir quand Chromium relâche le périphérique ALSA.
  *
+ * Mode `playOnSelect: true` (client X autonome seulement, opt-in ; défaut false = contrat ci-dessus, inchangé) :
+ *  - À chaque CHANGEMENT de sélection (`select(autre post)`, donc ↑ ↓ réels de l'UI), toute autre vidéo déclarée est
+ *    coupée PUIS mise en pause, dans la même tâche, AVANT que la vidéo propre du nouveau post soit démarrée par un
+ *    unique `play()`, son actif (sauf sourdine volontaire de ce post : elle démarre muette). Sélection vide ou post
+ *    sans vidéo : tout est coupé et en pause (silence).
+ *  - Un seul démarrage par changement de sélection : rendu, focus des contrôles, détail, Actualiser ou modale ne
+ *    relancent jamais une vidéo ; une pause manuelle tient tant que la sélection ne change pas.
+ *  - Aucun geste fabriqué : si Chromium refuse `play()` (NotAllowedError, p. ex. au chargement sans activation), la
+ *    vidéo reste en pause et muette, `why = "play-refused"`, et UN nouvel essai a lieu au premier geste réel
+ *    (keyup/pointerup de confiance) si la sélection n'a pas changé. Un `play()` interrompu par une sélection plus
+ *    récente n'est pas un refus.
+ *  - pagehide : en plus de couper, met en pause chaque vidéo déclarée.
+ *
  * Interface pour l'UI :
- *   const media = createMediaController({ window, document, onChange, log });
+ *   const media = createMediaController({ window, document, onChange, log, playOnSelect });
  *   const off = media.register(postId, videoEl, "own" | "quoted");  // déclaration (re-déclarer déplace) ; off() retire
  *   media.select(postId | null);       // sélection courante, à appeler sur chaque déplacement réel (↑ ↓, retour)
  *   media.setBlocked(bool);            // modale/détail/overlay qui doit couper le son du fil
@@ -74,6 +87,7 @@ export function createMediaController(opts = {}) {
   const doc = opts.document || win.document;
   const onChange = typeof opts.onChange === "function" ? opts.onChange : null;
   const log = typeof opts.log === "function" ? opts.log : null;
+  const playOnSelect = opts.playOnSelect === true;
   const nav = win.navigator;
 
   const reg = new Map();             // video -> { post, role }
@@ -87,6 +101,9 @@ export function createMediaController(opts = {}) {
   let lastWhy = "no-selection";
   let lastState = "";
   let timer = 0;
+  let selSeq = 0;                    // incrémenté à chaque changement de sélection (playOnSelect)
+  let owed = null;                   // post dont le démarrage est dû (une fois par changement de sélection)
+  let refused = null;                // { post, seq } : play() refusé par Chromium pour cette sélection
 
   const emit = (event, extra) => { if (log) { try { log({ event, ...extra }); } catch (e) { /* journal facultatif */ } } };
 
@@ -177,6 +194,13 @@ export function createMediaController(opts = {}) {
     }
     if (cut) { f = facts(); d = decide(f); }   // la précédente coupée ne compte plus comme « autre son »
     lastWhy = d.why;
+    if (playOnSelect && owed != null && owed === selected && d.track && f.video) {
+      start(f.video, selected);
+      f = facts();
+      d = decide(f);
+      lastWhy = d.why;
+    }
+    if (refused && refused.seq === selSeq && refused.post === selected) { lastWhy = "play-refused"; }
     if (d.track && !cur) { cur = { el: f.video, post: selected, on: !f.video.muted }; }
     if (d.unmute && decide(facts()).unmute) {   // faits relus juste avant l'unique écriture « son actif »
       const v = cur.el;
@@ -199,6 +223,43 @@ export function createMediaController(opts = {}) {
   }
   function schedule() { if (!exited && !timer) { timer = win.setTimeout(evaluate, SETTLE_MS); } }
 
+  // playOnSelect : coupe PUIS met en pause chaque vidéo déclarée autre que `keep` (même tâche, avant tout démarrage)
+  function silenceAll(keep, why) {
+    if (cur && cur.el !== keep) { release(why); }
+    for (const el of reg.keys()) {
+      if (el === keep) { continue; }
+      if (!el.muted) { setMuted(el, true); }
+      managed.delete(el);
+      if (!el.paused) { try { el.pause(); } catch (e) { /* élément détaché */ } emit("media_pause", { post: reg.get(el).post, why }); }
+    }
+  }
+  // playOnSelect : unique démarrage de la vidéo propre du post sélectionné (appelé par evaluate, une fois par sélection)
+  function start(v, post) {
+    owed = null;
+    const seq = selSeq;
+    silenceAll(v, "exclusive");
+    if (!cur || cur.el !== v) { release("start"); cur = { el: v, post, on: !v.muted }; }
+    const sound = !overrides.has(post);
+    setMuted(v, !sound);
+    cur.on = sound;
+    if (sound) { managed.add(v); } else { managed.delete(v); }
+    if (!v.paused) { return; }
+    emit("media_start", { post });
+    let p;
+    try { p = v.play(); } catch (e) { p = Promise.reject(e); }
+    Promise.resolve(p).then(() => { notify(); }, (e) => {
+      // interrompu par une sélection plus récente, une pause ou une sortie : ce n'est pas un refus
+      if (exited || seq !== selSeq || selected !== post) { return; }
+      if (cur && cur.el === v) { cur.on = false; }
+      setMuted(v, true);
+      managed.delete(v);
+      refused = { post, seq };
+      lastWhy = "play-refused";
+      emit("media_play_refused", { post, why: e && e.name === "NotAllowedError" ? "policy" : "error" });
+      notify();
+    });
+  }
+
   // volumechange arrive après coup : on lit l'état courant. Tout passage son actif -> coupé de la cible suivie qui ne
   // vient pas de ce module est un choix extérieur (bouton natif, UI, site) : ce post reste muet, jamais de lutte.
   function onVolume(e) {
@@ -212,6 +273,8 @@ export function createMediaController(opts = {}) {
   function onGesture(e) {
     if (!e.isTrusted) { return; }
     for (const el of reg.keys()) { policyPaused.delete(el); }
+    // nouvel essai, une fois, au premier geste réel après un refus, si la sélection n'a pas changé
+    if (refused && refused.seq === selSeq && refused.post === selected) { refused = null; owed = selected; }
     schedule();
   }
   function onVisibility() { if (doc.visibilityState !== "visible") { evaluate(); } else { schedule(); } }
@@ -219,6 +282,7 @@ export function createMediaController(opts = {}) {
     if (timer) { win.clearTimeout(timer); timer = 0; }
     release("pagehide");
     for (const o of Array.from(managed)) { setMuted(o, true); managed.delete(o); }
+    if (playOnSelect) { owed = null; silenceAll(null, "pagehide"); }
     lastWhy = "page";
     notify();
   }
@@ -255,7 +319,16 @@ export function createMediaController(opts = {}) {
     },
     select(post) {
       if (exited) { return; }
-      selected = post == null ? null : post;
+      const next = post == null ? null : post;
+      if (playOnSelect && next !== selected) {
+        selSeq += 1;
+        refused = null;
+        owed = next;
+        selected = next;
+        const vs = next == null ? null : videosOf(next);
+        silenceAll(vs && vs.own.length === 1 ? vs.own[0] : null, "select");   // précédente coupée + en pause d'abord
+      }
+      selected = next;
       evaluate();   // tout de suite : la vidéo précédente est coupée dans la même tâche que la nouvelle sélection
     },
     setBlocked(b) { if (!exited) { blocked = !!b; evaluate(); } },
@@ -297,6 +370,8 @@ export function createMediaController(opts = {}) {
       }
       cur = null;
       selected = null;
+      owed = null;
+      refused = null;
       reg.clear();
       managed.clear();
       overrides.clear();

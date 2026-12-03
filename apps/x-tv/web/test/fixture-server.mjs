@@ -7,8 +7,32 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PI4 = path.resolve(WEB, '../../../scripts/pi4');
 const STATIC = new Set(['index.html', 'main.mjs', 'app.mjs', 'model.mjs', 'nav.mjs', 'data.mjs', 'media.mjs', 'styles.css']);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webm': 'video/webm' };
+
+// « X · Essai » mirrored from the real route (scripts/pi4/opentv_pi/xtrial.py): the SAME closed file list and the
+// SAME CSP, read from that module; host files from scripts/pi4/ui/x-trial, client modules and the ORIGINAL demo clips
+// from apps/x-tv/web. /tv is a stand-in home page (the trial's exit target).
+const XTRIAL_PY = fs.readFileSync(path.join(PI4, 'opentv_pi', 'xtrial.py'), 'utf8');
+const XTRIAL_FILES = new Set([...XTRIAL_PY.slice(XTRIAL_PY.indexOf('FILES = {'), XTRIAL_PY.indexOf('CSP = ('))
+  .matchAll(/"([^"]*)": \("/g)].map((m) => m[1]));
+const XTRIAL_CSP = [...XTRIAL_PY.slice(XTRIAL_PY.indexOf('CSP = ('), XTRIAL_PY.indexOf('MAX_BYTES'))
+  .matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('');
+const XTRIAL_HOST = new Set(['', 'index.html', 'trial.mjs']);
+
+function sendFile(req, res, file, type, headers = {}) {
+  const size = fs.statSync(file).size;
+  const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+  if (m) {
+    const start = Number(m[1]);
+    const end = m[2] ? Number(m[2]) : size - 1;
+    res.writeHead(206, { ...headers, 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...headers, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': size });
+  return fs.createReadStream(file).pipe(res);
+}
 
 export function fixturePosts() {
   return [
@@ -21,14 +45,14 @@ export function fixturePosts() {
   ];
 }
 
-// Feed for the audio scenario: two clips with distinct tones (played by the viewer with OK),
-// a third never started, a post without video, a refused origin.
+// Feed for the audio scenario: a video post FIRST (initial load without activation), three clips
+// with distinct tones started by selection, a post without video, a refused origin.
 export function mediaPosts() {
   return [
     { id: 'm-a', author: 'Piste A (fictive)', text: 'Mire + tonalité 440 Hz.', liked: false, bookmarked: false, videoUrl: '/fixture-media/a440.webm' },
     { id: 'm-b', author: 'Piste B (fictive)', text: 'Mire + tonalité 660 Hz.', liked: false, bookmarked: false, videoUrl: '/fixture-media/b660.webm',
       quote: { author: 'Citation (fictive)', text: 'Une citation sans aucun contrôle.' } },
-    { id: 'm-c', author: 'Piste C (fictive)', text: 'Jamais lancée : doit rester en pause.', liked: false, bookmarked: false, videoUrl: '/fixture-media/c330.webm' },
+    { id: 'm-c', author: 'Piste C (fictive)', text: 'Mire + tonalité 330 Hz.', liked: false, bookmarked: false, videoUrl: '/fixture-media/c330.webm' },
     { id: 'm-text', author: 'Texte seul (fictif)', text: 'Publication sans vidéo.', liked: false, bookmarked: false },
     { id: 'm-bad', author: 'Média refusé (fictif)', text: 'Origine non autorisée : jamais chargée.', liked: false, bookmarked: false, videoUrl: 'https://evil.example/v.webm' },
   ];
@@ -72,6 +96,18 @@ export async function startFixture({ clips = {} }) {
       return json(res, 200, out);
     }
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+    if (url.pathname === '/tv') {
+      res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' });
+      return res.end('<!doctype html><title>OpenTV</title><p id="tv-home">Accueil OpenTV (fixture)</p>');
+    }
+    if (url.pathname === '/x-trial') { res.writeHead(308, { Location: '/x-trial/' }); return res.end(); }
+    if (url.pathname.startsWith('/x-trial/')) {
+      const rel = url.pathname.slice('/x-trial/'.length);
+      if (!XTRIAL_FILES.has(rel)) { res.writeHead(404); return res.end(); }
+      const file = XTRIAL_HOST.has(rel) ? path.join(PI4, 'ui', 'x-trial', rel || 'index.html') : path.join(WEB, rel);
+      if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+      return sendFile(req, res, file, TYPES[path.extname(file)], { 'Content-Security-Policy': XTRIAL_CSP, 'Cache-Control': 'no-store' });
+    }
     if (url.pathname === '/media.mjs' && sc.mediaModule !== 'real') {
       if (sc.mediaModule === 'missing') { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'Content-Type': TYPES['.mjs'], 'Cache-Control': 'no-store' });
@@ -79,18 +115,7 @@ export async function startFixture({ clips = {} }) {
     }
     const clip = /^\/fixture-media\/([a-z0-9]+\.webm)$/.exec(url.pathname);
     const clipPath = clip && Object.hasOwn(clips, clip[1]) ? clips[clip[1]] : null;
-    if (clipPath) {
-      const size = fs.statSync(clipPath).size;
-      const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
-      if (m) {
-        const start = Number(m[1]);
-        const end = m[2] ? Number(m[2]) : size - 1;
-        res.writeHead(206, { 'Content-Type': TYPES['.webm'], 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
-        return fs.createReadStream(clipPath, { start, end }).pipe(res);
-      }
-      res.writeHead(200, { 'Content-Type': TYPES['.webm'], 'Accept-Ranges': 'bytes', 'Content-Length': size });
-      return fs.createReadStream(clipPath).pipe(res);
-    }
+    if (clipPath) return sendFile(req, res, clipPath, TYPES['.webm']);
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (!STATIC.has(name) || !fs.existsSync(path.join(WEB, name))) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(name)], 'Cache-Control': 'no-store' });
