@@ -50,6 +50,53 @@ if [[ -x "$DISPLAY_MODE" ]]; then
   timeout -k 2 15 /usr/bin/python3 -I "$DISPLAY_MODE" apply || log kiosk_mode_warning "display_mode_apply"
 fi
 
+# Son du kiosque : sans serveur PulseAudio/PipeWire, Chromium ouvre l'ALSA « default » = carte 0 du Pi
+# (bcm2835 Headphones, prise jack) ; mesuré sur le Pi (Chromium 156, geste réel puis démutage) : la vidéo X joue,
+# rien n'atteint la TV. On cible donc la sortie HDMI du kiosque par son NOM ALSA stable (vc4hdmiN, indépendant de
+# l'ordre des cartes) et par le VRAI connecteur : OPENTV_HDMI_OUTPUT exact, un seul dossier DRM pour ce nom, état
+# connected + enabled, aucun autre HDMI activé, carte ALSA présente avec ce nom et une sortie pcm0p. Périphérique
+# « hdmi:CARD=vc4hdmiN,DEV=0 » (conversion IEC958 d'alsa-lib, sans softvol ni mélangeur touché). Absent, ambigu ou
+# OPENTV_KIOSK_HDMI_AUDIO=0 ⇒ AUCUN flag : repli inchangé (ALSA default), raison au journal. Décidé au lancement de
+# Chromium : un connecteur branché plus tard n'est pris qu'au prochain redémarrage du kiosque.
+DRM_SYSFS="/sys/class/drm"
+ASOUND_PROC="/proc/asound"
+AUDIO_ARGS=()
+kiosk_alsa_hdmi() {   # écrit le périphérique ALSA sur stdout (code 0), ou la raison du repli (code 1)
+  local out="${OPENTV_HDMI_OUTPUT:-HDMI-A-1}" idx c conn="" n=0 other=0 st en card link
+  [[ "${OPENTV_KIOSK_HDMI_AUDIO:-1}" == "0" ]] && { echo disabled; return 1; }
+  case "$out" in
+    HDMI-A-1) idx=0 ;;
+    HDMI-A-2) idx=1 ;;
+    *) echo output_invalid; return 1 ;;
+  esac
+  for c in "$DRM_SYSFS"/card[0-9]*-HDMI-A-[0-9]*; do
+    [[ -d "$c" ]] || continue
+    st="$(head -c 32 "$c/status" 2>/dev/null || true)"
+    en="$(head -c 32 "$c/enabled" 2>/dev/null || true)"
+    if [[ "${c##*/}" =~ ^card[0-9]+-"$out"$ ]]; then
+      n=$((n + 1)); conn="$st/$en"
+    elif [[ "$en" == enabled ]]; then
+      other=$((other + 1))
+    fi
+  done
+  ((n == 1)) || { echo "connector_count_$n"; return 1; }
+  conn="${conn//[^a-z\/]/}"
+  [[ "$conn" == connected/enabled ]] || { echo "connector_${conn//\//_}"; return 1; }
+  ((other == 0)) || { echo hdmi_ambiguous; return 1; }
+  card="vc4hdmi$idx"
+  link="$(readlink -- "$ASOUND_PROC/$card" 2>/dev/null || true)"
+  [[ "$link" =~ ^card[0-9]+$ ]] || { echo alsa_card_missing; return 1; }
+  [[ "$(head -c 32 "$ASOUND_PROC/$link/id" 2>/dev/null || true)" == "$card" ]] || { echo alsa_id_mismatch; return 1; }
+  [[ -d "$ASOUND_PROC/$link/pcm0p" ]] || { echo alsa_pcm_missing; return 1; }
+  echo "hdmi:CARD=$card,DEV=0"
+}
+if audio_dev="$(kiosk_alsa_hdmi)"; then
+  AUDIO_ARGS=(--alsa-output-device="$audio_dev")
+  log kiosk_audio "$audio_dev"
+else
+  log kiosk_audio_default "$audio_dev"
+fi
+
 target="$FALLBACK"
 for _ in $(seq 1 20); do
   if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then target="$URL"; break; fi
@@ -95,4 +142,5 @@ exec "$CHROMIUM_BIN" \
   --check-for-update-interval=31536000 --overscroll-history-navigation=0 --disable-pinch \
   "${WRAPPER_ARGS[@]}" \
   ${X_ARGS[@]+"${X_ARGS[@]}"} \
+  ${AUDIO_ARGS[@]+"${AUDIO_ARGS[@]}"} \
   --user-data-dir="$PROFILE" "$target"
