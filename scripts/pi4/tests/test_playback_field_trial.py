@@ -203,7 +203,7 @@ class TestTrialMarker(Fixture):
     def test_bound_to_exact_version_and_whole_delivery(self):
         self.base()
         self.trial()
-        self.assertEqual(self.tcheck(version="0.7.31"), "stale")
+        self.assertEqual(self.tcheck(version="0.7.30"), "stale")
         self.assertIn("opentv_pi/hdmi_handoff.py", promotion.REQUIRED)
         for rel in ("opt/opentv/lib/opentv_pi/hdmi_handoff.py", "opt/opentv/lib/opentv_pi/playerd.py",
                     "opt/opentv/share/ui/tv.js", "opt/opentv/README.md"):

@@ -55,7 +55,10 @@ fi
 # rien n'atteint la TV. On cible donc la sortie HDMI du kiosque par son NOM ALSA stable (vc4hdmiN, indépendant de
 # l'ordre des cartes) et par le VRAI connecteur : OPENTV_HDMI_OUTPUT exact, un seul dossier DRM pour ce nom, état
 # connected + enabled, aucun autre HDMI activé, carte ALSA présente avec ce nom et une sortie pcm0p. Périphérique
-# « hdmi:CARD=vc4hdmiN,DEV=0 » (conversion IEC958 d'alsa-lib, sans softvol ni mélangeur touché). OPT-IN : seulement
+# « plug:"hdmi:CARD=vc4hdmiN,DEV=0" » (0.7.31) : hdmi: = conversion IEC958 d'alsa-lib, mais le codec HDMI refuse
+# 1 voie (channels_min 2 ; Pi 0.7.30 : « Channels count (1) not available », clips mono de l'essai X muets) ; plug
+# convertit voies/format pour cette seule PCM. Guillemets doubles LITTÉRAUX dans UN seul argument (syntaxe ALSA), sans
+# softvol, dmix ni mélangeur touché, sans config ALSA globale. OPT-IN : seulement
 # avec OPENTV_KIOSK_HDMI_AUDIO=1 exactement (le contrôleur de « Regarder » attend alors que le kiosque rende cette PCM
 # exclusive avant de lancer le lecteur). Non défini, autre valeur, absent ou ambigu ⇒ AUCUN flag : comportement
 # d'avant (ALSA default), raison au journal. Décidé au lancement de Chromium : un connecteur branché plus tard n'est
@@ -90,11 +93,12 @@ kiosk_alsa_hdmi() {   # écrit le périphérique ALSA sur stdout (code 0), ou la
   [[ "$link" =~ ^card[0-9]+$ ]] || { echo alsa_card_missing; return 1; }
   [[ "$(head -c 32 "$ASOUND_PROC/$link/id" 2>/dev/null || true)" == "$card" ]] || { echo alsa_id_mismatch; return 1; }
   [[ -d "$ASOUND_PROC/$link/pcm0p" ]] || { echo alsa_pcm_missing; return 1; }
-  echo "hdmi:CARD=$card,DEV=0"
+  echo "plug:\"hdmi:CARD=$card,DEV=0\""
 }
 if audio_dev="$(kiosk_alsa_hdmi)"; then
   AUDIO_ARGS=(--alsa-output-device="$audio_dev")
-  log kiosk_audio "$audio_dev"
+  # JSON du journal : guillemets échappés par sed (même résultat sous bash 3.2/5.x) ; l'argument, lui, reste brut
+  log kiosk_audio "$(printf '%s' "$audio_dev" | sed 's/"/\\"/g')"
 else
   log kiosk_audio_default "$audio_dev"
 fi

@@ -1755,6 +1755,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.7.31 — Son des clips mono de l'essai X sur HDMI.** Avec `OPENTV_KIOSK_HDMI_AUDIO=1`, le kiosque sort désormais sur `plug:"hdmi:CARD=vc4hdmiN,DEV=0"` (un seul argument, guillemets littéraux) : la sortie HDMI refusait les flux à 1 voie (« Channels count (1) not available »), et les clips mono de « X · Essai » restaient muets. Sans l'opt-in, rien ne change ; ni volume, ni clips, ni interface, ni lecteur.
+
 **0.7.30 — Essai terrain HDMI de « Regarder ».** Après l'installation, l'opérateur peut ouvrir « Regarder » pour un essai borné (24 h au plus) sur cette livraison exacte, sans le déclarer validé : `opentv-pi playback status` affiche alors `trial` et `field_validated: false`. La promotion reste une étape séparée, après le test réel sur la TV. Rien ne change dans l'extension X ni dans l'interface.
 
 **0.7.29 — Son automatique des grandes vidéos verticales.** Quand tu défiles, OpenTV mesure la partie de la vidéo que l’écran peut effectivement montrer. La vidéo du post sélectionné peut ainsi recevoir le son sans OK, même si elle dépasse deux fois la hauteur de l’écran. Cette correction ne modifie ni J’aime ni Enregistrer.
