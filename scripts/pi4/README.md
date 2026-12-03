@@ -1707,6 +1707,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.7.29 — Son automatique des grandes vidéos verticales.** Quand tu défiles, OpenTV mesure la partie de la vidéo que l’écran peut effectivement montrer. La vidéo du post sélectionné peut ainsi recevoir le son sans OK, même si elle dépasse deux fois la hauteur de l’écran. Cette correction ne modifie ni J’aime ni Enregistrer.
+
 **0.7.28 — Fil salon sur la page de X.** ↑ ↓ choisissent la carte au cadre vert ; → vise un bouton natif. L’aide nomme le geste proposé par le bouton affiché (Aimer, Enregistrer ou retirer), pas un résultat de compte. La vidéo et le Retour restent natifs au mode X. La démo `labs/x-salon` n’est ni chargée ni connectée au compte.
 
 **0.7.27 — Messages de X.** Si X affiche un message en bas de l’écran, l’aide OpenTV lui laisse la place, puis revient. OpenTV ne lit pas le texte du message et ne répète pas ton action. Cette mise à jour ne change pas la façon dont X enregistre les J’aime ou les signets.
