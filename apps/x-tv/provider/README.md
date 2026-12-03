@@ -29,8 +29,9 @@ p = XOfficialProvider(transport, token_source, ProviderConfig(...))
 - `transport(HttpRequest) -> HttpResponse` : injecté. `UrllibTransport()` (stdlib) existe mais n'est **jamais**
   instancié par le module ; il refuse tout sauf `https://api.x.com:443`, ne suit aucune redirection et ignore les
   proxys de l'environnement.
-- `token_source() -> Credential(access_token, scopes)` : fourni **uniquement par le futur composant autorisé**
-  (OAuth 2.0 PKCE, stockage et rafraîchissement hors de ce module). `scopes` = champ `scope` de la réponse du
+- `token_source() -> Credential(access_token, scopes)` : fourni **uniquement par le composant autorisé**
+  [`../account/`](../account/README.md) (`AccountManager.token_source`, OAuth 2.0 PKCE S256, stockage et
+  rafraîchissement hors de ce module ; transport réel enveloppé par `BudgetedTransport`). `scopes` = champ `scope` de la réponse du
   serveur de jetons ; `None` = non déclaré (l'API tranchera par 401/403). Le jeton n'apparaît dans aucun repr,
   exception ou résultat.
 - Identité : **toujours** `GET /2/users/me`, mise en cache en mémoire par empreinte du jeton (jeton changé =>
