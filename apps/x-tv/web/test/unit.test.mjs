@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeFeed, checkVideoUrl, planAction, applyReply, sanitizeReply, tri, actionLabel, FeedError, capabilitiesOf, capReason, feedErrorText, outcomeText } from '../model.mjs';
 import { initialNav, reduce, syncNav, keyOf, postCtrls } from '../nav.mjs';
-import { createGatewayData, createDemoData } from '../data.mjs';
+import { createGatewayData, createDemoData, DEMO_MEDIA } from '../data.mjs';
+import { readFileSync } from 'node:fs';
 
 const O = 'http://127.0.0.1:8080';
 
@@ -204,9 +205,32 @@ test('demo: local only, refuses stale desired state', async () => {
   const d = createDemoData({ delayMs: 0 });
   const { posts, capabilities } = await d.feed();
   assert.ok(posts.every((p) => p.id.startsWith('demo-')));
-  assert.ok(posts.every((p) => !p.videoUrl), 'demo carries no media');
+  assert.equal(posts[0].id, 'demo-1');
+  assert.deepEqual(posts.filter((p) => p.videoUrl).map((p) => p.id), ['demo-clip-a', 'demo-clip-b'], 'exactly two adjacent demo clips');
   assert.deepEqual(capabilities, { like: true, bookmark: true });
   assert.deepEqual(await d.setAction('demo-1', 'like', true), { status: 'confirmed', value: true });
   assert.deepEqual(await d.setAction('demo-1', 'like', true), { status: 'denied' });
   assert.deepEqual(await d.setAction('demo-3', 'like', true), { status: 'denied' });
+  assert.deepEqual(await d.setAction('demo-clip-a', 'bookmark', true), { status: 'confirmed', value: true });
+});
+
+test('demo clips: relative to the module, same-origin at / and /x-trial/, files shipped', async () => {
+  for (const [base, origin, prefix] of [
+    ['https://tv.example/data.mjs', 'https://tv.example', '/'],
+    ['http://127.0.0.1:8080/x-trial/data.mjs', 'http://127.0.0.1:8080', '/x-trial/'],
+  ]) {
+    const { posts } = await createDemoData({ delayMs: 0, mediaBase: base }).feed();
+    const urls = posts.filter((p) => p.videoUrl).map((p) => p.videoUrl);
+    assert.deepEqual(urls, [`${origin}${prefix}demo-media/clip-a-aurore.webm`, `${origin}${prefix}demo-media/clip-b-lac.webm`]);
+    // accepted by the app's own media gate as same-origin WebM, with no extra allowed origin
+    const feed = normalizeFeed(posts, { origin, mediaOrigins: [] });
+    assert.deepEqual(feed.filter((p) => p.media).map((p) => [p.id, p.media.type, !!p.media.refused]),
+      [['demo-clip-a', 'video/webm', false], ['demo-clip-b', 'video/webm', false]]);
+  }
+  for (const rel of Object.values(DEMO_MEDIA)) {
+    assert.match(rel, /^\.\/demo-media\/[a-z0-9-]+\.webm$/, 'relative path, no origin, no leading slash');
+    const buf = readFileSync(new URL(`../${rel}`, import.meta.url));
+    assert.ok(buf.length > 1000 && buf.length < 2_000_000, `${rel} present and short`);
+    assert.equal(buf.readUInt32BE(0), 0x1a45dfa3, `${rel} is EBML/WebM`);
+  }
 });
