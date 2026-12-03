@@ -55,15 +55,17 @@ fi
 # rien n'atteint la TV. On cible donc la sortie HDMI du kiosque par son NOM ALSA stable (vc4hdmiN, indépendant de
 # l'ordre des cartes) et par le VRAI connecteur : OPENTV_HDMI_OUTPUT exact, un seul dossier DRM pour ce nom, état
 # connected + enabled, aucun autre HDMI activé, carte ALSA présente avec ce nom et une sortie pcm0p. Périphérique
-# « hdmi:CARD=vc4hdmiN,DEV=0 » (conversion IEC958 d'alsa-lib, sans softvol ni mélangeur touché). Absent, ambigu ou
-# OPENTV_KIOSK_HDMI_AUDIO=0 ⇒ AUCUN flag : repli inchangé (ALSA default), raison au journal. Décidé au lancement de
-# Chromium : un connecteur branché plus tard n'est pris qu'au prochain redémarrage du kiosque.
+# « hdmi:CARD=vc4hdmiN,DEV=0 » (conversion IEC958 d'alsa-lib, sans softvol ni mélangeur touché). OPT-IN : seulement
+# avec OPENTV_KIOSK_HDMI_AUDIO=1 exactement (le contrôleur de « Regarder » attend alors que le kiosque rende cette PCM
+# exclusive avant de lancer le lecteur). Non défini, autre valeur, absent ou ambigu ⇒ AUCUN flag : comportement
+# d'avant (ALSA default), raison au journal. Décidé au lancement de Chromium : un connecteur branché plus tard n'est
+# pris qu'au prochain redémarrage du kiosque.
 DRM_SYSFS="/sys/class/drm"
 ASOUND_PROC="/proc/asound"
 AUDIO_ARGS=()
 kiosk_alsa_hdmi() {   # écrit le périphérique ALSA sur stdout (code 0), ou la raison du repli (code 1)
   local out="${OPENTV_HDMI_OUTPUT:-HDMI-A-1}" idx c conn="" n=0 other=0 st en card link
-  [[ "${OPENTV_KIOSK_HDMI_AUDIO:-1}" == "0" ]] && { echo disabled; return 1; }
+  [[ "${OPENTV_KIOSK_HDMI_AUDIO:-0}" == "1" ]] || { echo disabled; return 1; }
   case "$out" in
     HDMI-A-1) idx=0 ;;
     HDMI-A-2) idx=1 ;;

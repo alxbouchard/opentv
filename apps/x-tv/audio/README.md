@@ -45,8 +45,11 @@ Stratégie, sans aiguillage ALSA dans le kiosque :
    Échéance monotone, défaut 8 s, plafond 15 s ; sondage 20 ms–1 s ; sous-voie illisible = occupée (échec fermé) ;
    EBUSY à l'ouverture (course) réessayé dans la même échéance. Le module ne tue, n'ouvre, n'écrit rien.
 
-Intégration restante (hors de ce lot, autre équipe / revue) : appel dans le lanceur de « Regarder » (`playerd`) avant
-le démarrage du lecteur, et affichage du verdict `busy`/`unavailable`.
+Intégration OpenTV Pi (`scripts/pi4`) : le module est livré en copie EXACTE `opentv_pi/hdmi_handoff.py` (identité
+vérifiée par `tests/test_player_audio_handoff.py`). Seulement avec `OPENTV_KIOSK_HDMI_AUDIO=1` (opt-in : le kiosque
+sort alors sur HDMI), `playerd.Session` appelle `wait_free` (8 s, annulable par Retour, sans verrou) AVANT de lancer
+le navigateur du lecteur : `free` ⇒ lancement ; `busy` ⇒ aucun lancement, « Lecture indisponible » (raison
+`audio_busy`) ; `unavailable` ⇒ lancement comme avant. Sans l'opt-in : aucune sonde, comportement d'avant.
 
 ## 3. Preuves
 

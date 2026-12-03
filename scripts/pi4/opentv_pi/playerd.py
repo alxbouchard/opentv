@@ -42,6 +42,14 @@ politique bloque devtools://, chrome://, view-source: ; (3) toute cible DevTools
 apparition (événements + balayage toutes les 0,5 s), et la séance se termine si elle persiste ; (4) l'aide des
 touches signale F12, Ctrl+Maj+I/J/C, Ctrl+U : la séance est alors fermée (retour OpenTV, même carte) ; (5) les
 télécommandes CEC/HID n'ont ni F12 ni Ctrl ; un clavier branché relève de l'accès physique.
+
+Sortie HDMI (seulement si OPENTV_KIOSK_HDMI_AUDIO=1, `audio_handoff_s` > 0) : la PCM vc4hdmiN est exclusive et le
+Chromium du kiosque, s'il vient de jouer du son X, la garde ~5 s. AVANT de lancer le navigateur du lecteur, attente
+BORNÉE (hdmi_handoff, lecture seule de /proc/asound) que toutes ses sous-voies soient « closed » : libre ⇒ lancement ;
+toujours tenue à l'échéance ⇒ AUCUN lancement, fin « error/audio_busy » (« Lecture indisponible », jamais une lecture
+muette) ; carte introuvable/illisible autrement ⇒ lancement comme avant (raison au journal). L'attente se fait sans
+aucun verrou (td_lock, click_lock, contrôleur) et s'interrompt dès Retour/fermeture (cancel). Sans l'opt-in : aucune
+lecture de /proc/asound, comportement d'avant.
 """
 import glob
 import html
@@ -61,6 +69,7 @@ import time
 import urllib.parse
 
 from . import assist
+from . import hdmi_handoff
 from .cdp import CDP, CDPError, spawn_with_pipe
 from .playerkeys import KeyClient, peer_uid  # noqa: F401  (peer_uid : réexporté pour les tests et la CLI)
 
@@ -231,7 +240,8 @@ class Session:
                  run_dir=RUN_DIR, chromium=CHROMIUM, log=_noop, popen=None, cdp_factory=CDP, mono=time.monotonic,
                  keys=True, key_watcher=KeyClient, keys_kw=None, extra_flags=(), alsa_card=None, stderr_path=None,
                  keys_wait_s=2.0, keys_lost_s=5.0, sweep_s=0.5, gate=None, gate_every_s=2.0, resolve=resolve_host,
-                 local_addrs=local_addresses, private_ok=False, full_min_s=1.0, full_max_s=4.0):
+                 local_addrs=local_addresses, private_ok=False, full_min_s=1.0, full_max_s=4.0,
+                 audio_handoff_s=0.0, audio_poll_s=0.1, audio_probe=None, audio_proc="/proc"):
         self.sid, self.url, self.origin, self.title = sid, url, origin, title
         self.assist_s, self.settle_s, self.max_s = assist_s, settle_s, max_s
         self.env, self.run_dir, self.chromium, self.log = env, run_dir, chromium, log
@@ -244,6 +254,10 @@ class Session:
         self.gate, self.gate_every_s = gate, gate_every_s
         self.resolve, self.local_addrs, self.private_ok = resolve, local_addrs, private_ok
         self.full_min_s, self.full_max_s = full_min_s, full_max_s
+        # restitution HDMI (0 = désactivée : aucune lecture de /proc/asound, comportement d'avant)
+        self.audio_handoff_s, self.audio_poll_s = audio_handoff_s, audio_poll_s
+        self.audio_probe, self.audio_proc = audio_probe, audio_proc
+        self.audio = None           # verdict borné {"outcome", "reason", "waited_ms"} (jamais d'URL ni de pid)
         self.fast_checks = self.full_scans = 0
         self.blocked_navs = 0
         self.state, self.outcome, self.reason = "starting", None, None
@@ -358,6 +372,10 @@ class Session:
             if why:
                 self.log("player_target_refused", why=why)
                 return self._finish("error", why)
+            # sortie HDMI rendue par le kiosque AVANT tout lancement (aucun verrou tenu ; Retour l'interrompt, puis
+            # _acquire refuse toute ressource). Toujours tenue : jamais de lancement à l'aveugle (lecture muette)
+            if self._audio_handoff() == "busy":
+                return self._finish("error", "audio_busy")
             if not self._acquire(self._make_profile):
                 return self._finish("cancelled", self.reason)
             if not self._acquire(self._make_browser):
@@ -370,6 +388,47 @@ class Session:
         except Exception as e:   # jamais de séance pendante : nettoyage complet dans tous les cas
             self.log("player_error", error=type(e).__name__)
             self._finish("error", "internal")
+
+    def _audio_handoff(self):
+        """Attente bornée (monotone, ≤ audio_handoff_s, plafond du module 15 s) que la PCM HDMI du lecteur soit
+        libre. -> None (désactivée), "free", "busy" ou "unavailable". Annulation (Retour, service) : sortie au
+        prochain sondage, au plus audio_poll_s plus tard. Aucun verrou tenu, rien n'est ouvert, tué ni écrit."""
+        if not self.audio_handoff_s or self.audio_handoff_s <= 0 or not self.alsa_card:
+            return None
+        card = self.alsa_card
+        probe = self.audio_probe or (lambda: hdmi_handoff.probe(card))
+
+        def probe_fn():
+            if self.cancel.is_set():
+                return {"state": "unavailable", "reason": "cancelled", "owners": []}
+            try:
+                return probe()
+            except Exception:   # sonde illisible : jamais « occupée » inventée, comportement d'avant (lancement)
+                return {"state": "unavailable", "reason": "probe_error", "owners": []}
+
+        with self.td_lock:   # état honnête pendant l'attente ; jamais écrit après une fin de séance (« ended »)
+            if self.cancel.is_set() or self.torn:
+                return None
+            prev, self.state = self.state, "audio_wait"
+        try:
+            r = hdmi_handoff.wait_free(card, self.audio_handoff_s, self.audio_poll_s, probe_fn=probe_fn,
+                                       clock=self.mono, sleep=self.cancel.wait, proc=self.audio_proc)
+        except Exception:
+            r = {"outcome": "unavailable", "reason": "probe_error", "waited_s": 0.0, "owners": []}
+        finally:
+            with self.td_lock:
+                if self.state == "audio_wait":
+                    self.state = prev
+        out = r.get("outcome") if r.get("outcome") in ("free", "busy", "unavailable") else "unavailable"
+        reason = r.get("reason") if isinstance(r.get("reason"), str) and REASON_RE.match(r.get("reason")) \
+            else "other"
+        ms = int(max(0.0, float(r.get("waited_s") or 0.0)) * 1000)
+        self.audio = {"outcome": out, "reason": reason, "waited_ms": ms}
+        self._mark("audio")
+        owners = [o.get("comm") for o in (r.get("owners") or []) if isinstance(o, dict)]
+        self.log("player_audio", outcome=out, reason=reason, ms=ms, card=card,
+                 owner=(owners[0] if owners and isinstance(owners[0], str) else None))
+        return out
 
     def _prepare(self):
         c = self.cdp
@@ -868,7 +927,7 @@ class Session:
     def status(self):
         return {"sid": self.sid, "state": self.state, "outcome": self.outcome, "reason": self.reason,
                 "gone": self.gone if self.ended.is_set() else False, "clicked": self.clicked,
-                "times": dict(self.times)}
+                "times": dict(self.times), "audio": dict(self.audio) if self.audio else None}
 
 
 class Controller:

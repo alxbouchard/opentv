@@ -36,11 +36,14 @@ def _reason(r):
 
 class Playback:
     def __init__(self, source, client, log=None, mono=time.monotonic, poll_s=0.2, open_budget_s=8.0,
-                 load_margin_s=25.0, ping_every_s=10.0, gate=lambda: False, needs_reset=False):
+                 load_margin_s=25.0, ping_every_s=10.0, gate=lambda: False, needs_reset=False, handoff_s=0.0):
         self.source, self.client, self.gate = source, client, gate
         self.log = log or (lambda *a, **k: None)
         self.mono, self.poll_s = mono, poll_s
         self.open_budget_s, self.load_margin_s, self.ping_every_s = open_budget_s, load_margin_s, ping_every_s
+        # attente bornée de la sortie HDMI par le contrôleur avant le lancement (OPENTV_KIOSK_HDMI_AUDIO=1, sinon 0) :
+        # ajoutée au délai de chargement pour ne pas rogner la marge d'avant
+        self.handoff_s = max(0.0, float(handoff_s or 0.0))
         self.lock = threading.Lock()
         self.state, self.seq, self.uid, self.reason = "idle", 0, None, None
         self.s = None
@@ -209,7 +212,7 @@ class Playback:
         req = None
         if not r.get("ok"):
             return self._finish(sess, "unavailable", "player_unavailable")
-        load_deadline = self.mono() + cfg.assist_s + self.load_margin_s
+        load_deadline = self.mono() + cfg.assist_s + self.load_margin_s + self.handoff_s
         errors = 0
         while True:
             if sess["cancel"].is_set():
@@ -233,7 +236,8 @@ class Playback:
                     why = _reason(st.get("reason") or st.get("outcome"))
                     if st.get("outcome") == "revealed" or why in USER_CLOSE or why == "cap":
                         return self._finish(sess, "closed", why)
-                    return self._finish(sess, "unavailable", _reason(st.get("outcome")))
+                    # sortie HDMI toujours tenue : « Lecture indisponible » avec sa raison exacte (aucun lancement)
+                    return self._finish(sess, "unavailable", why if why == "audio_busy" else _reason(st.get("outcome")))
             elif errors == 0 and st is None:   # contrôleur redémarré : séance inconnue
                 return self._finish(sess, "unavailable", "player_lost")
             with self.lock:

@@ -446,6 +446,8 @@ def cmd_player_daemon(a):
         signal.signal(s, lambda *_: stop.set())
     playerd.serve(cfg.player_socket, allowed_uids=sorted(uids), log=log, stop=stop,
                   run_dir=os.path.dirname(cfg.player_socket), alsa_card=card,
+                  # OPENTV_KIOSK_HDMI_AUDIO=1 seulement : attente bornée de la PCM HDMI tenue par le kiosque (sinon 0)
+                  audio_handoff_s=cfg.player_audio_handoff_s,
                   # Le namespace du lecteur monte sa politique Chromium sur /etc/chromium/policies/managed :
                   # il ne voit donc volontairement pas les mêmes octets que le manifeste à ce chemin. Le service
                   # OpenTV et la CLI vérifient chaque fichier ; le contrôleur indépendant compare le témoin root au

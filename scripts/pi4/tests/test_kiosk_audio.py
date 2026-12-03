@@ -4,6 +4,8 @@ Mesure terrain (Pi salon, Chromium 156.0.8078.73, banc isolé hors compte kiosqu
 zéros numériques) : sans flag, le service audio de Chromium ouvre card0 « Headphones » (jack) ; avec
 --alsa-output-device=hdmi:CARD=vc4hdmi0,DEV=0 il ouvre vc4hdmi0 (IEC958_SUBFRAME_LE, 48 kHz, 2 voies). Ici on prouve
 seulement la décision du lanceur sur des arbres sysfs/procfs simulés ; le routage réel reste un gate terrain.
+OPT-IN : le flag n'est possible qu'avec OPENTV_KIOSK_HDMI_AUDIO=1 exactement ; sinon argv identique au lanceur d'avant
+(4e4fe0c, comparé quand l'historique Git est présent).
 """
 import json
 import os
@@ -14,7 +16,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tests._common import PI4
+from tests._common import PI4, ROOT
 
 KIOSK = os.path.join(PI4, "bin", "opentv-kiosk-browser")
 DIRECT = "/usr/lib/chromium/chromium"
@@ -38,7 +40,7 @@ SALON = {"drm": {"card1-HDMI-A-1": ("connected", "enabled"), "card1-HDMI-A-2": (
 
 class TestKioskAudioRoute(unittest.TestCase):
 
-    def run_kiosk(self, drm, alsa, links, env=None, pcm=True):
+    def run_kiosk(self, drm, alsa, links, env=None, pcm=True, text=None):
         d = tempfile.mkdtemp(prefix="otvka", dir="/tmp")
         self.addCleanup(shutil.rmtree, d, True)
         out = os.path.join(d, "argv")
@@ -64,9 +66,9 @@ class TestKioskAudioRoute(unittest.TestCase):
                 os.makedirs(os.path.join(asound, card, "pcm0p"))
         for name, tgt in links.items():
             os.symlink(tgt, os.path.join(asound, name))
-        text = read(KIOSK)
+        text_given, text = text, (read(KIOSK) if text is None else text)
         for p in ("/sys/class/drm", "/proc/asound"):
-            self.assertEqual(code_only(text).count('"%s"' % p), 1, p)
+            self.assertIn(code_only(text).count('"%s"' % p), (1,) if text_given is None else (0, 1), p)
             text = text.replace('"%s"' % p, '"%s%s"' % (d, p))
         text = re.sub(r"(?<![\w/.])/usr/(lib|bin)/chromium", lambda m: d + m.group(0), text)
         text = text.replace("/opt/opentv/", d + "/opt/opentv/")
@@ -78,8 +80,10 @@ class TestKioskAudioRoute(unittest.TestCase):
         srv.listen(8)
         self.addCleanup(srv.close)
         port = srv.getsockname()[1]
-        e = {"PATH": "/usr/bin:/bin", "OPENTV_TV_PORT": str(port), "OPENTV_KIOSK_PROFILE": d + "/profile"}
+        e = {"PATH": "/usr/bin:/bin", "OPENTV_TV_PORT": str(port), "OPENTV_KIOSK_PROFILE": d + "/profile",
+             "OPENTV_KIOSK_HDMI_AUDIO": "1"}   # opt-in par défaut ici ; None = variable absente
         e.update(env or {})
+        e = {k: v for k, v in e.items() if v is not None}
         p = subprocess.run(["bash", script], capture_output=True, env=e, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr[-800:])
         argv = [a.replace(d, "") for a in read(out).splitlines()]
@@ -165,6 +169,38 @@ class TestKioskAudioRoute(unittest.TestCase):
         argv, logs = self.run_kiosk(SALON["drm"], {"card0": "Headphones", "vc4hdmi0": "vc4hdmi0"},
                                     {"Headphones": "card0"})
         self.assert_fallback(argv, logs, "alsa_card_missing")
+
+    def test_opt_in_switch_is_exactly_1_otherwise_previous_behaviour(self):
+        S = SALON
+        on, _ = self.run_kiosk(S["drm"], S["alsa"], S["links"], env={"OPENTV_KIOSK_HDMI_AUDIO": "1"})
+        self.assertEqual(self.audio(on), [FLAG + "hdmi:CARD=vc4hdmi0,DEV=0"])
+        base = None
+        for v in (None, "", "0", "true", "yes", "on", " 1", "1 ", "01", "2", "1\n"):
+            with self.subTest(value=v):
+                argv, logs = self.run_kiosk(S["drm"], S["alsa"], S["links"], env={"OPENTV_KIOSK_HDMI_AUDIO": v})
+                self.assert_fallback(argv, logs, "disabled")
+                base = base or argv
+                self.assertEqual(argv[:-1], base[:-1])
+        self.assertEqual([a for a in on if not a.startswith(FLAG)][:-1], base[:-1])
+
+    def test_without_opt_in_argv_is_identical_to_the_installed_launcher(self):
+        # 4e4fe0c = lanceur actuellement installé (avant le routage) : même argv sans opt-in, sur le même état salon
+        try:
+            old = subprocess.run(["git", "-C", ROOT, "show", "4e4fe0c:scripts/pi4/bin/opentv-kiosk-browser"],
+                                 capture_output=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            old = None
+        if old is None or old.returncode != 0:
+            self.skipTest("historique Git 4e4fe0c absent (archive sans .git) : comparaison non faite")
+        S = SALON
+        prev, _ = self.run_kiosk(S["drm"], S["alsa"], S["links"], text=old.stdout.decode("utf-8"),
+                                 env={"OPENTV_KIOSK_HDMI_AUDIO": None})
+        for env in ({"OPENTV_KIOSK_HDMI_AUDIO": None}, {"OPENTV_KIOSK_HDMI_AUDIO": "0"}):
+            now, _ = self.run_kiosk(S["drm"], S["alsa"], S["links"], env=env)
+            self.assertEqual(now[:-1], prev[:-1], env)
+        on, _ = self.run_kiosk(S["drm"], S["alsa"], S["links"], env={"OPENTV_KIOSK_HDMI_AUDIO": "1"})
+        self.assertEqual([a for a in on if not a.startswith(FLAG)][:-1], prev[:-1])
+        self.assertNotEqual(on[:-1], prev[:-1])
 
     def test_source_never_touches_volume_mixer_or_sound_server(self):
         code = code_only(read(KIOSK))

@@ -105,6 +105,10 @@ TMDB_LANG_RE = re.compile(r"[a-z]{2}-[A-Z]{2}")
 # opentv.env) : un chemin configurable échapperait au masque.
 TMDB_DIR = "/etc/opentv/tmdb"
 TMDB_TOKEN_NAME = "token"
+# Échéance de restitution de la PCM HDMI exclusive (vc4hdmiN) avant « Regarder » : Chromium la garde ~5 s après avoir
+# quitté une page sonore (mesuré, rapport audio-route-0729), ~14,5 s après pause/sourdine sur place ; 8 s couvre le
+# premier cas avec marge sans faire attendre l'utilisateur au-delà (hdmi_handoff.DEADLINE_DEFAULT_S).
+PLAYER_AUDIO_HANDOFF_S = 8.0
 
 
 def read_env_file(path, cap=65536):
@@ -217,6 +221,12 @@ class Config:
         self.player_keys_socket = e["OPENTV_PLAYER_KEYS_SOCKET"]
         self.player_user = e["OPENTV_PLAYER_USER"]
         self.player_keys_user = e["OPENTV_PLAYER_KEYS_USER"]
+        # son du kiosque sur HDMI : OPT-IN exact (« 1 », même règle que bin/opentv-kiosk-browser) ; toute autre valeur
+        # = comportement d'avant (kiosque sur ALSA default, « Regarder » lancé sans attendre la sortie HDMI). Jamais
+        # d'erreur de configuration ici : une valeur inattendue ne doit pas faire tomber le service.
+        self.kiosk_hdmi_audio = e.get("OPENTV_KIOSK_HDMI_AUDIO") == "1"
+        # attente bornée de la PCM HDMI avant « Regarder » (0 = aucune attente) : seulement si le kiosque peut la tenir
+        self.player_audio_handoff_s = PLAYER_AUDIO_HANDOFF_S if self.kiosk_hdmi_audio else 0.0
         if not re.fullmatch(r"[0-9]{1,4}", e["OPENTV_CATALOGUE_MIN_ITEMS"]) or \
                 not 1 <= int(e["OPENTV_CATALOGUE_MIN_ITEMS"]) <= 2000:
             raise ValueError("config: OPENTV_CATALOGUE_MIN_ITEMS invalide (1 à 2000)")

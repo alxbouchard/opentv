@@ -291,10 +291,10 @@ class App:
         # porte de production : témoin de promotion terrain root:root (jamais livré par l'installation), lié à
         # l'empreinte de la livraison installée entière, relu à chaque sondage ; root SEULEMENT (promotion.TRUSTED_UIDS)
         gate = lambda: promotion.check(cfg.playback_marker, manifest=cfg.install_manifest)   # noqa: E731
-        # needs_reset : « Regarder » reste indisponible tant que la remise à zéro du contrôleur (close_all d'une séance
-        # orpheline d'un service précédent) n'est pas terminée — un close_all tardif ne peut donc jamais fermer une
-        # séance ouverte par ce service
-        pb = Playback(src, PlayerClient(cfg.player_socket), log=log, mono=mono, gate=gate, needs_reset=True)
+        # needs_reset : « Regarder » indisponible jusqu'au close_all de démarrage (jamais une séance de ce service) ;
+        # handoff_s : attente bornée de la sortie HDMI par le contrôleur (opt-in OPENTV_KIOSK_HDMI_AUDIO=1, sinon 0)
+        pb = Playback(src, PlayerClient(cfg.player_socket), log=log, mono=mono, gate=gate, needs_reset=True,
+                      handoff_s=cfg.player_audio_handoff_s)
         threading.Thread(target=pb.reset, daemon=True, name="playback-reset").start()
         return pb
 
