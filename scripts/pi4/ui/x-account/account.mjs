@@ -8,8 +8,9 @@
 // service ne renvoie que l'URL d'autorisation, sans secret ni verifier), aucun stockage, aucun cookie, aucune
 // navigation vers x.com : le profil du kiosque n'est pas touché. Budget API à zéro tant que le propriétaire n'a rien
 // autorisé : la page le dit et ne demande même pas le fil.
-// La touche Retour Samsung (KEY_EXIT 174) n'atteint pas la page : /tv a posé le témoin « X ouvert » et le filet
-// d'opentv-x-escape ramène à /tv ; un QR en cours est alors annulé par le service (plus interrogé depuis 15 s).
+// La touche Retour Samsung (KEY_EXIT 174) n'atteint jamais la page en keydown : remote.mjs reçoit l'appui relayé par le
+// service (un pas du client, tenue = /tv) ; sans accusé de la page (figée, module absent), le filet d'opentv-x-escape
+// relance le kiosque vers /tv ; un QR en cours est alors annulé par le service (plus interrogé depuis 15 s).
 const HOME = '/tv';
 const ACCOUNT = '/api/x/account';
 const API = Object.freeze([ACCOUNT, ACCOUNT + '/connect', ACCOUNT + '/cancel', ACCOUNT + '/disconnect',
@@ -27,6 +28,7 @@ let pollTimer = 0;
 let tickTimer = 0;
 let lastView = null;
 let mods = null;
+let phase = 'boot';   // boot | unlinked (écrans de compte) | error | connected (fil) — Retour relayé : remote.mjs
 
 // Transport : seulement les chemins du contrat, même origine, clé TV en en-tête. Clé périmée (service redémarré) :
 // la page est rechargée UNE fois si elle a plus de 5 s ; la requête refusée n'a rien écrit (portes avant tout appel).
@@ -133,6 +135,7 @@ function show(kind, { title, lines = [], buttons, focus = 0, extra = null, onBac
   const help = el('div', 'otxa-help', buttons.length > 1 ? '← → Choisir · OK Valider' : buttons.length ? 'OK Valider' : 'Patiente…');
   root.append(box, help);
   screen = { kind, buttons, nodes, row, focus: Math.min(focus, buttons.length - 1), onBack };
+  phase = 'unlinked';
   document.documentElement.dataset.otxAccount = kind;
   paintFocus();
 }
@@ -296,6 +299,7 @@ function mountFeed() {
     },
   });
   app = mine;
+  phase = 'connected';
   return mine.ready;
 }
 
@@ -417,7 +421,14 @@ function bootError() {
   p.setAttribute('role', 'alert');
   root.append(p);
   document.documentElement.dataset.otxBootError = '1';
+  phase = 'error';
 }
+
+// Retour physique : module isolé, chargé à part (absent ou invalide : le client marche, filet de relance seul).
+import('./remote.mjs').then((m) => m.startRemote({
+  key: TV_KEY, home: goHome, back: () => { if (app && typeof app.back === 'function') app.back(); },
+  getState: () => ({ phase: leaving ? 'leaving' : phase, nav: app ? app.state.nav : null, screen: app ? app.state.screen : null }),
+})).catch(() => { document.documentElement.dataset.otxRemote = 'absent'; });
 
 try {
   mods = await Promise.all([import('./app.mjs'), import('./data.mjs'), import('./media.mjs'), import('./nav.mjs')]);

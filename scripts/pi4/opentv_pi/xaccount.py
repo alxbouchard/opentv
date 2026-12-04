@@ -4,7 +4,7 @@
 Drapeau (exige OPENTV_X_TV=1) :
 - 0 (défaut) : tuile X -> https://x.com/home, exactement comme avant ; route /x-account/ et /api/x/* -> 404.
 - 1 : le service annonce la tuile « xaccount » (même titre « X », même place) ; tv.js l'ouvre sur /x-account/ (même
-  témoin « X ouvert » que x.com : la touche Retour physique garde son filet). « X · Essai » (démo) reste distinct.
+  témoin « X ouvert » que x.com : Retour physique relayé à la page, filet inchangé). « X · Essai » (démo) reste distinct.
 Retour arrière = remettre 0 et relancer opentv.service : rien d'autre à défaire. Cette route ne pose AUCUN cookie, le
 client n'utilise aucun stockage (static-testé) et ne navigue jamais vers x.com : le profil Chromium du kiosque (session
 x.com d'Alex comprise) n'est ni lu ni modifié ; avec 0, la tuile X rouvre x.com sur ce même profil intact.
@@ -40,10 +40,18 @@ Refus du fil par le compte (aucune requête API dans les quatre premiers cas) : 
 Portes d'action côté service (en plus de `=== true` côté client) : post de premier niveau servi au DERNIER fil, capacité
 `True` à ce fil ET maintenant, état connu servi (bool) et opposé à `desired`, une seule action à la fois. Refus = statut
 « denied » sans appel à l'adaptateur. Jamais d'identifiant, de texte ni de jeton journalisé ici.
+
+Retour PHYSIQUE Samsung (KEY_EXIT 174, jamais livré à la page) : la page locale attend l'appui relayé par le MÊME
+RemoteRelay que l'extension x.com (xescape : jeton par document, jamais un appui antérieur rejoué, un seul accusé par
+appui, filet de relance de l'aide sans accusé), par ses propres routes et portes : POST /api/x/remote {since, page} et
+/api/x/remote/ack {id, result, page} — drapeau, clé TV, Sec-Fetch-Site same-origin, Origin = la page, JSON fermé
+≤ REMOTE_BODY_MAX. Les routes de l'extension (/api/tv/x/remote*, Origin de l'extension) sont inchangées.
 """
 import json
 import os
 import threading
+
+from . import xescape
 
 PREFIX = "/x-account/"
 DIRNAME = "x-account"
@@ -53,7 +61,6 @@ ACTION_PATH = "/api/x/action"
 ACCOUNT_PATH = "/api/x/account"
 CONNECT_PATH, CANCEL_PATH, DISCONNECT_PATH = (ACCOUNT_PATH + "/connect", ACCOUNT_PATH + "/cancel",
                                               ACCOUNT_PATH + "/disconnect")
-GETS = (STATUS_PATH, FEED_PATH, ACCOUNT_PATH)
 AUTHORIZE_PREFIX = "https://x.com/i/oauth2/authorize?"
 ACCOUNT_KEYS = frozenset(("state", "reason", "authorizeUrl", "expiresIn", "scopes", "offline"))
 API_KEYS = ("enabled", "reason", "limit", "used", "remaining")
@@ -61,6 +68,9 @@ API_KEYS = ("enabled", "reason", "limit", "used", "remaining")
 REFUSALS = {"api_disabled": 403, "budget_exhausted": 429, "credits": 402, "rate_limited": 503, "forbidden": 403,
             "upstream": 502}
 ACCOUNT_BODY_MAX = 64
+REMOTE_PATH = "/api/x/remote"            # Retour physique relayé (remote.mjs), voir xescape.RemoteRelay
+REMOTE_ACK_PATH = "/api/x/remote/ack"
+GETS = (STATUS_PATH, FEED_PATH, ACCOUNT_PATH)
 KINDS = ("like", "bookmark")
 STATE_FIELD = {"like": "liked", "bookmark": "bookmarked"}
 STATUSES = frozenset(("confirmed", "accepted", "unknown", "denied"))
@@ -70,7 +80,7 @@ FILES = {"": ("index.html", "text/html; charset=utf-8"), "index.html": ("index.h
          "app.mjs": ("app.mjs", JS), "data.mjs": ("data.mjs", JS), "media.mjs": ("media.mjs", JS),
          "model.mjs": ("model.mjs", JS), "nav.mjs": ("nav.mjs", JS), "styles.css": ("styles.css", "text/css; charset=utf-8"),
          # QR LOCAL de l'URL d'autorisation : le générateur déjà livré pour /tv (cfg.qrcode_js), aucun service externe
-         "qrcode.js": ("qrcode.js", JS)}
+         "qrcode.js": ("qrcode.js", JS), "remote.mjs": ("remote.mjs", JS)}
 # médias : même origine ou le CDN vidéo de X (aligné sur MEDIA_ORIGINS d'account.mjs et la CSP du client web)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "media-src 'self' https://video.twimg.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -402,6 +412,44 @@ def handle_account(handler, app, path):
     return code, _account_view(app, adapter)
 
 
+def _remote_body(handler, app, fields):
+    """Portes du Retour relayé (mêmes que l'action : drapeau, clé TV, même origine, JSON) + corps fermé, borné."""
+    err = _api_gates(handler, app, True)
+    if err:
+        return None, err
+    raw = handler.read_body(xescape.REMOTE_BODY_MAX)
+    if raw is None:
+        return None, (413, {"ok": False, "error": "too_large"})
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        body = None
+    if not isinstance(body, dict) or set(body) != fields or not xescape._rid(body["page"]):
+        return None, (400, {"ok": False, "error": "bad_request"})
+    return body, None
+
+
+def handle_remote(handler, app):
+    """POST REMOTE_PATH {"since": id|null, "page": jeton} : attente bornée du prochain Retour de CE document."""
+    body, err = _remote_body(handler, app, {"since", "page"})
+    if body is None:
+        return err
+    if body["since"] is not None and not xescape._rid(body["since"]):
+        return 400, {"ok": False, "error": "bad_request"}
+    return xescape._relay(app).wait(body["since"], body["page"])
+
+
+def handle_remote_ack(handler, app):
+    """POST REMOTE_ACK_PATH {"id", "result", "page"} : la page n'agit QUE sur un 200 (premier accusé, document receveur)."""
+    body, err = _remote_body(handler, app, {"id", "result", "page"})
+    if body is None:
+        return err
+    if not xescape._rid(body["id"]) or body["result"] not in xescape.REMOTE_PAGE_RESULTS:
+        return 400, {"ok": False, "error": "bad_request"}
+    return xescape._relay(app).ack(body["id"], body["result"], body["page"])
+
+
 POSTS = {ACTION_PATH: handle_action, CONNECT_PATH: lambda h, a: handle_account(h, a, CONNECT_PATH),
          CANCEL_PATH: lambda h, a: handle_account(h, a, CANCEL_PATH),
-         DISCONNECT_PATH: lambda h, a: handle_account(h, a, DISCONNECT_PATH)}
+         DISCONNECT_PATH: lambda h, a: handle_account(h, a, DISCONNECT_PATH),
+         REMOTE_PATH: handle_remote, REMOTE_ACK_PATH: handle_remote_ack}

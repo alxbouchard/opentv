@@ -1,5 +1,5 @@
 // OpenTV X living-room client: remote-only UI over an injected data source.
-// createApp({ root, data, mode, onExit, mediaOrigins, menu? }) -> { ready, state, destroy }
+// createApp({ root, data, mode, onExit, mediaOrigins, menu? }) -> { ready, state, back, destroy }
 //   data:  { feed(): Promise<{posts, capabilities?}>, setAction(postId, kind, desired): Promise<Reply> }
 //   menu (optional, host-provided, e.g. the account host): { label, title, choices: [{id, label, danger?}], onChoose(id) }
 //     A second header control (→ from « Actualiser », or from « Réessayer » on a status screen) opens a modal
@@ -611,6 +611,17 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
         nav, screen: screen.kind, caps, media: media.state(), lastExit,
         focus: focusTarget && (focusTarget.dataset.kind || focusTarget.dataset.ctrl || focusTarget.dataset.choice || focusTarget.className),
       };
+    },
+    // Return relayed by the host (OpenTV Pi /x-account/ remote.mjs: physical Samsung Return, never a DOM key): the
+    // same reducer step as a trusted 'back' key. Return only, never OK or an arrow, so never an account action, a
+    // play or a reload; nothing after « Quitter X ».
+    back() {
+      if (closed) return false;
+      const r = reduce(nav, 'back', { screen: screen.kind, ids: posts.map((p) => p.id), hasMedia });
+      nav = r.s;
+      if (r.effect && r.effect.type === 'close') run(r.effect);
+      render();
+      return true;
     },
     destroy() {
       document.removeEventListener('keydown', onKeyDown, true);

@@ -19,7 +19,7 @@ from opentv_pi import config, xaccount, xescape
 
 REPO = os.path.dirname(os.path.dirname(PI4))
 WEB = os.path.join(REPO, "apps", "x-tv", "web")
-HOST_FILES = ("index.html", "account.mjs", "account.css")
+HOST_FILES = ("index.html", "account.mjs", "account.css", "remote.mjs")
 WEB_FILES = ("app.mjs", "data.mjs", "media.mjs", "model.mjs", "nav.mjs", "styles.css")
 
 
@@ -151,7 +151,7 @@ class TestFlagAndRollback(Base):
             self.assertEqual(st, 200, p)
             self.assertNotIn("set-cookie", h, p)
         sources = {}
-        for n in ("account.mjs",):
+        for n in ("account.mjs", "remote.mjs"):
             with open(os.path.join(PI4, "ui", "x-account", n), encoding="utf-8") as f:
                 sources[n] = f.read()
         for n in ("app.mjs", "data.mjs", "media.mjs", "model.mjs", "nav.mjs"):
@@ -378,8 +378,10 @@ class TestXAccountTileBrowser(unittest.TestCase):
     2. adaptateur fictif : ↑↓ démarre la vidéo sélectionnée AVEC le son, la précédente coupée et en pause ; aucune
        écriture au défilement ; OK tenu sur J'aime = UNE écriture ; détail et Retour clavier ; Quitter X -> /tv sans
        nouveau lecteur ni requête média ;
-    3. Retour PHYSIQUE KEY_EXIT 174 (vc4-hdmi simulé, VRAIE aide OPENTV_X_BACK=1, VRAIE action root) depuis le détail :
-       aucune page n'accuse -> filet de relance du kiosque -> /tv ; le clavier n'est jamais lu."""
+    3. TÉMOIN NÉGATIF du Retour court relayé : ui/x-account/remote.mjs RETIRÉ de l'installation, Retour PHYSIQUE
+       KEY_EXIT 174 (vc4-hdmi simulé, VRAIE aide OPENTV_X_BACK=1, VRAIE action root) depuis le détail : aucune page
+       n'accuse -> filet de relance du kiosque -> /tv ; le clavier n'est jamais lu (chemin positif :
+       test_x_account_remote.TestXAccountRemoteBrowser)."""
 
     def clip(self, d, name, hz):
         out = os.path.join(d, name)
@@ -466,9 +468,10 @@ class TestXAccountTileBrowser(unittest.TestCase):
         t = threading.Thread(target=h.run, args=(stop,), kwargs={"poll_s": 0.05}, daemon=True)
         t.start()
         self.addCleanup(lambda: (stop.set(), t.join(3)))
+        os.unlink(os.path.join(share, "x-account", "remote.mjs"))                 # témoin négatif : module absent
         node.send("DETAIL")
         d = line("X_DETAIL ", timeout=90)
-        self.assertEqual((d["url"], d["sel"]), ("/x-account/", "m-b"))
+        self.assertEqual((d["url"], d["sel"], d["remote"]), ("/x-account/", "m-b", "absent"))   # client X intact
         self.assertTrue(wait(lambda: h.watcher is not None and h.watcher.ready.is_set()))
         reqp = os.path.join(req, xescape.REQUEST)
         os.write(kbd, ev(174, 1))                                            # clavier : jamais lu
