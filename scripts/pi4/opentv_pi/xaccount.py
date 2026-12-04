@@ -25,8 +25,17 @@ service, jamais chargé depuis une configuration :
     capabilities() -> {"like": bool, "bookmark": bool}          (droit COURANT d'écrire, relu à chaque action)
     feed() -> {"posts": [...], "capabilities": {...}}          (lève AuthRequired / Unavailable)
     set_action(post_id, kind, desired) -> {"status": ..., "value"?: bool}
-Aucun adaptateur réel n'est livré ici : relier AccountGateway + XOfficialProvider (apps/x-tv) et une autorisation OAuth
-du propriétaire reste à faire (voir scripts/pi4/X-ACCOUNT.md). Le service ne prétend donc jamais être « prêt ».
+L'adaptateur RÉEL est construit au démarrage par `xaccountlink.build` (compte X officiel d'apps/x-tv/account :
+OAuth PKCE approuvé sur le téléphone + fil HTTPS sous budget explicite) SEULEMENT si la configuration du propriétaire
+existe ; sinon None et la page le dit. Un adaptateur réel ajoute la gestion du compte (sans jeton vers la page) :
+    view() -> {"account": {...}, "api": {...}} ; connect() -> {"authorizeUrl", "expiresIn"} | {"error"} ;
+    cancel() ; disconnect() -> {"state", "remoteRevoked"}
+Routes du compte (mêmes portes, POST = corps JSON exact `{}`) :
+- GET  /api/x/account -> {ok, mode, configured, reason?, account?, api?, feed?} (liste FERMÉE de clés, jamais de jeton) ;
+- POST /api/x/account/connect -> 200 vue (QR de l'URL officielle x.com/i/oauth2/authorize, dessiné par la page) |
+  409 already_connected/busy | 503 callback_unavailable ;  POST /api/x/account/cancel|disconnect -> 200 vue.
+Refus du fil par le compte (aucune requête API dans les quatre premiers cas) : 401 auth, 403 api_disabled,
+429 budget_exhausted, 402 credits, 503 rate_limited, 403 forbidden, 502 upstream.
 
 Portes d'action côté service (en plus de `=== true` côté client) : post de premier niveau servi au DERNIER fil, capacité
 `True` à ce fil ET maintenant, état connu servi (bool) et opposé à `desired`, une seule action à la fois. Refus = statut
@@ -41,7 +50,17 @@ DIRNAME = "x-account"
 STATUS_PATH = "/api/x/status"
 FEED_PATH = "/api/x/feed"
 ACTION_PATH = "/api/x/action"
-GETS = (STATUS_PATH, FEED_PATH)
+ACCOUNT_PATH = "/api/x/account"
+CONNECT_PATH, CANCEL_PATH, DISCONNECT_PATH = (ACCOUNT_PATH + "/connect", ACCOUNT_PATH + "/cancel",
+                                              ACCOUNT_PATH + "/disconnect")
+GETS = (STATUS_PATH, FEED_PATH, ACCOUNT_PATH)
+AUTHORIZE_PREFIX = "https://x.com/i/oauth2/authorize?"
+ACCOUNT_KEYS = frozenset(("state", "reason", "authorizeUrl", "expiresIn", "scopes", "offline"))
+API_KEYS = ("enabled", "reason", "limit", "used", "remaining")
+# refus du fil par l'adaptateur -> (statut HTTP, code) ; jamais de détail de X transmis à la page
+REFUSALS = {"api_disabled": 403, "budget_exhausted": 429, "credits": 402, "rate_limited": 503, "forbidden": 403,
+            "upstream": 502}
+ACCOUNT_BODY_MAX = 64
 KINDS = ("like", "bookmark")
 STATE_FIELD = {"like": "liked", "bookmark": "bookmarked"}
 STATUSES = frozenset(("confirmed", "accepted", "unknown", "denied"))
@@ -49,7 +68,9 @@ JS = "text/javascript; charset=utf-8"
 FILES = {"": ("index.html", "text/html; charset=utf-8"), "index.html": ("index.html", "text/html; charset=utf-8"),
          "account.mjs": ("account.mjs", JS), "account.css": ("account.css", "text/css; charset=utf-8"),
          "app.mjs": ("app.mjs", JS), "data.mjs": ("data.mjs", JS), "media.mjs": ("media.mjs", JS),
-         "model.mjs": ("model.mjs", JS), "nav.mjs": ("nav.mjs", JS), "styles.css": ("styles.css", "text/css; charset=utf-8")}
+         "model.mjs": ("model.mjs", JS), "nav.mjs": ("nav.mjs", JS), "styles.css": ("styles.css", "text/css; charset=utf-8"),
+         # QR LOCAL de l'URL d'autorisation : le générateur déjà livré pour /tv (cfg.qrcode_js), aucun service externe
+         "qrcode.js": ("qrcode.js", JS)}
 # médias : même origine ou le CDN vidéo de X (aligné sur MEDIA_ORIGINS d'account.mjs et la CSP du client web)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "media-src 'self' https://video.twimg.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -66,6 +87,14 @@ class AuthRequired(Exception):
 
 class Unavailable(Exception):
     """Service X injoignable ou réponse inexploitable (aucun détail transmis à la page)."""
+
+
+class Refused(Exception):
+    """Fil refusé par le compte : code de REFUSALS (budget, crédits, limite, droits) ; aucun détail de X."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code if code in REFUSALS else "upstream"
 
 
 def enabled(app):
@@ -102,7 +131,8 @@ def serve(handler, app, path):
     if entry is None:
         return _text(handler, 404, "introuvable")
     try:
-        with open(os.path.join(app.cfg.share_dir, DIRNAME, entry[0]), "rb") as f:
+        src = app.cfg.qrcode_js if entry[0] == "qrcode.js" else os.path.join(app.cfg.share_dir, DIRNAME, entry[0])
+        with open(src, "rb") as f:
             data = f.read(MAX_BYTES + 1)
     except OSError:
         return _text(handler, 404, "introuvable")
@@ -122,6 +152,7 @@ class Bridge:
     def __init__(self):
         self.lock = threading.Lock()
         self.inflight = threading.Lock()
+        self.account_op = threading.Lock()
         self.ids = frozenset()
         self.caps = {}
         self.states = {}   # id -> {"like": bool|None, "bookmark": bool|None}
@@ -225,6 +256,8 @@ def handle_get(handler, app, path):
     if err:
         return err
     adapter = _adapter(app)
+    if path == ACCOUNT_PATH:
+        return 200, _account_view(app, adapter)
     state = _status(adapter)
     if path == STATUS_PATH:
         return 200, {"ok": True, "mode": "compte", "state": state}
@@ -234,6 +267,8 @@ def handle_get(handler, app, path):
         raw = adapter.feed()
     except AuthRequired:
         return 401, {"ok": False, "error": "auth"}
+    except Refused as e:
+        return REFUSALS[e.code], {"ok": False, "error": e.code}
     except Exception:
         return 502, {"ok": False, "error": "upstream"}
     feed = _clean_feed(raw)
@@ -296,4 +331,77 @@ def handle_action(handler, app):
     return 200, reply
 
 
-POSTS = {ACTION_PATH: handle_action}
+# --------------------------------------------------------------------------- compte (QR, annuler, déconnecter)
+def _account_view(app, adapter):
+    """Vue du compte pour la page : clés FERMÉES (jamais jeton, code, verifier ni chemin) ; URL d'autorisation
+    seulement si c'est l'URL officielle de X."""
+    out = {"ok": True, "mode": "compte", "configured": adapter is not None}
+    if adapter is None:
+        out["reason"] = getattr(app, "x_account_reason", None) or "not_configured"
+        return out
+    try:
+        v = adapter.view()
+        acc, api = v["account"], v["api"]
+    except Exception:
+        acc, api = {"state": "disconnected", "reason": "failed"}, {}
+    acc = {k: acc[k] for k in ACCOUNT_KEYS if isinstance(acc, dict) and k in acc}
+    if acc.get("state") not in ("disconnected", "pending", "exchanging", "connected"):
+        acc = {"state": "disconnected", "reason": "failed"}
+    url = acc.get("authorizeUrl")
+    if url is not None and (not isinstance(url, str) or not url.startswith(AUTHORIZE_PREFIX) or len(url) > 2048):
+        acc = {"state": "disconnected", "reason": "failed"}
+    api = {k: api.get(k) for k in API_KEYS} if isinstance(api, dict) else {}
+    if api.get("enabled") is not True:
+        api["enabled"] = False
+    out.update(account=acc, api=api, feed="following")
+    return out
+
+
+def handle_account(handler, app, path):
+    """POST connect/cancel/disconnect : portes du transport + corps JSON exact `{}`, une opération à la fois."""
+    err = _api_gates(handler, app, True)
+    if err:
+        return err
+    raw = handler.read_body(ACCOUNT_BODY_MAX)
+    if raw is None:
+        return 413, {"ok": False, "error": "too_large"}
+    if raw != b"{}":
+        return 400, {"ok": False, "error": "empty_object_required"}
+    adapter = _adapter(app)
+    if adapter is None or not callable(getattr(adapter, "connect", None)):
+        return 503, {"ok": False, "error": "not_configured"}
+    bridge = _bridge(app)
+    if not bridge.account_op.acquire(blocking=False):   # double OK / OK tenu : une seule opération
+        return 409, {"ok": False, "error": "busy"}
+    try:
+        code = 200
+        if path == CONNECT_PATH:
+            r = adapter.connect()
+            e = r.get("error") if isinstance(r, dict) else "failed"
+            if e:
+                code = 409 if e in ("already_connected", "busy") else 503
+                app.log("x_account", op="connect", outcome=e)
+                return code, {"ok": False, "error": e if e in ("already_connected", "busy") else
+                              "callback_unavailable"}
+        elif path == CANCEL_PATH:
+            adapter.cancel()
+        else:
+            r = adapter.disconnect()
+            bridge.remember([], {})                          # aucun post de l'ancien compte reste actionnable
+            revoked = r.get("remoteRevoked") if isinstance(r, dict) else None
+            app.log("x_account", op="disconnect", revoked=revoked)
+            out = _account_view(app, adapter)
+            out["remoteRevoked"] = revoked if isinstance(revoked, bool) else None
+            return 200, out
+    except Exception as e:   # noqa: BLE001 - type seulement
+        app.log("x_account", op=path.rsplit("/", 1)[-1], outcome="error", error=type(e).__name__)
+        return 503, {"ok": False, "error": "failed"}
+    finally:
+        bridge.account_op.release()
+    app.log("x_account", op=path.rsplit("/", 1)[-1], outcome="ok")
+    return code, _account_view(app, adapter)
+
+
+POSTS = {ACTION_PATH: handle_action, CONNECT_PATH: lambda h, a: handle_account(h, a, CONNECT_PATH),
+         CANCEL_PATH: lambda h, a: handle_account(h, a, CANCEL_PATH),
+         DISCONNECT_PATH: lambda h, a: handle_account(h, a, DISCONNECT_PATH)}

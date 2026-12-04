@@ -11,7 +11,9 @@ Nouveau client de salon, écrit depuis zéro. Ce n’est ni l’extension `scrip
 
 ## Hôte OpenTV Pi (tuile X en mode compte)
 
-`scripts/pi4/ui/x-account/account.mjs` sert ces modules **tels quels** sur `/x-account/` quand `OPENTV_X_ACCOUNT=1` (défaut 0) : mode compte seulement, transport `/api/x/*` du service TV avec la clé TV, aucune démo. Contrats, limites (Retour physique Samsung) et raccord restant : [`scripts/pi4/X-ACCOUNT.md`](../../../scripts/pi4/X-ACCOUNT.md).
+`scripts/pi4/ui/x-account/account.mjs` sert ces modules **tels quels** sur `/x-account/` quand `OPENTV_X_ACCOUNT=1` (défaut 0) : mode compte seulement, transport `/api/x/*` du service TV avec la clé TV, aucune démo. L’hôte gère la connexion (QR local de l’URL officielle de X, Annuler) et passe un `menu` « Compte X » (Revenir au fil · Déconnecter le compte X · Quitter X). Contrats, prérequis et limites (Retour physique Samsung) : [`scripts/pi4/X-ACCOUNT.md`](../../../scripts/pi4/X-ACCOUNT.md).
+
+**Menu d’hôte facultatif** : `createApp({…, menu: {label, title, choices:[{id, label, danger?}], onChoose(id)}})`. Un second contrôle d’en-tête (→ depuis « Actualiser », ou à côté de « Réessayer » sur un écran d’état) ouvre une fenêtre de choix, flèches + OK seulement ; le choix 0 referme sans rien appeler, les autres appellent `onChoose(id)` une fois. La lecture est coupée pendant la fenêtre (comme « Quitter X ? »). Sans `menu`, rien ne change (« X · Essai »).
 
 ## Navigation
 

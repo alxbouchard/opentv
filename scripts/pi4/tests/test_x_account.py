@@ -61,6 +61,10 @@ class FixtureAdapter:
     def status(self):
         return self.state
 
+    def view(self):   # compte relié, budget ouvert (fixture) : la page monte le fil
+        return {"account": {"state": self.state}, "feed": "following",
+                "api": {"enabled": True, "reason": "ok", "limit": 100, "used": 0, "remaining": 100}}
+
     def capabilities(self):
         return dict(self.now_caps)
 
@@ -141,7 +145,8 @@ class TestFlagAndRollback(Base):
         a = self.app(OPENTV_X_ACCOUNT="1")
         a.x_account_adapter = FixtureAdapter()
         s = Servers(self, a)
-        for p in ["/x-account/" + n for n in ("",) + HOST_FILES + WEB_FILES] + [xaccount.STATUS_PATH, xaccount.FEED_PATH]:
+        for p in ["/x-account/" + n for n in ("",) + HOST_FILES + WEB_FILES + ("qrcode.js",)] + \
+                [xaccount.STATUS_PATH, xaccount.FEED_PATH, xaccount.ACCOUNT_PATH]:
             st, h, _ = s.req("GET", p, headers=self.h(a))
             self.assertEqual(st, 200, p)
             self.assertNotIn("set-cookie", h, p)
@@ -160,8 +165,15 @@ class TestFlagAndRollback(Base):
         self.assertNotIn("createDemoData", acc)
         self.assertNotIn("mode: 'demo'", acc)
         self.assertIn("mode: 'compte'", acc)
-        self.assertNotRegex(acc, r"//(www\.)?(x|twitter)\.com|location\.(assign|href\s*=)|window\.open")
-        self.assertEqual(re.findall(r"https?://[^'\"\s)]+", acc), ["https://video.twimg.com"])
+        # seule URL de X : le préfixe officiel d'autorisation, comparé (startsWith) avant de dessiner le QR ; jamais
+        # une navigation (seul location.replace(HOME) existe)
+        auth = "const AUTHORIZE = 'https://x.com/i/oauth2/authorize?';"
+        self.assertEqual(acc.count(auth), 1)
+        self.assertEqual(re.findall(r"\bAUTHORIZE\b", acc), ["AUTHORIZE", "AUTHORIZE"])
+        self.assertIn("!url.startsWith(AUTHORIZE)", acc)
+        self.assertNotRegex(acc.replace(auth, ""), r"//(www\.)?(x|twitter)\.com|location\.(assign|href\s*=)|window\.open")
+        self.assertEqual(re.findall(r"location\.\w+\(", acc), ["location.reload(", "location.replace("])
+        self.assertEqual(re.findall(r"https?://[^'\"\s)]+", acc.replace(auth, "")), ["https://video.twimg.com"])
         self.assertIn("const HOME = '/tv';", acc)
 
 
@@ -208,7 +220,8 @@ class TestStaticRoute(Base):
         host = re.search(r'for u in ([^;]+); do add "\$HERE/ui/x-account/', sh).group(1).split()
         mods = re.search(r'for u in ([^;]+); do\n  add "\$REPO/apps/x-tv/web/\$u" "/opt/opentv/share/ui/x-account/',
                          sh).group(1).split()
-        self.assertEqual(set(host) | set(mods), {v[0] for v in xaccount.FILES.values()})
+        # qrcode.js : le générateur déjà livré pour /tv (cfg.qrcode_js), servi par la route, pas recopié
+        self.assertEqual(set(host) | set(mods) | {"qrcode.js"}, {v[0] for v in xaccount.FILES.values()})
         self.assertEqual(tuple(host), HOST_FILES)
         with open(os.path.join(PI4, "uninstall.sh"), encoding="utf-8") as f:
             self.assertIn("/opt/opentv/share/ui/x-account /opt/opentv/share/ui/x-trial/demo-media ", f.read())
@@ -385,7 +398,8 @@ class TestXAccountTileBrowser(unittest.TestCase):
                            capture_output=True, timeout=180, env=env)
         self.assertEqual(p.returncode, 0, p.stderr.decode()[-2000:])
         share = os.path.join(root, "opt/opentv/share/ui")
-        self.assertEqual(set(os.listdir(os.path.join(share, "x-account"))), {v[0] for v in xaccount.FILES.values()})
+        self.assertEqual(set(os.listdir(os.path.join(share, "x-account"))) | {"qrcode.js"},
+                         {v[0] for v in xaccount.FILES.values()})
         a = make_app(self, OPENTV_REMOTE_ENABLED="0", OPENTV_X_ACCOUNT="1", OPENTV_SHARE_DIR=share)
         config.save_device(a.cfg, {"name": "Salon"})
         a.reload_device()
@@ -407,13 +421,13 @@ class TestXAccountTileBrowser(unittest.TestCase):
         u = line("UNLINKED ", timeout=90)
         self.assertTrue(u["url"].endswith("/x-account/"), u)
         self.assertEqual(u["state"], "not_configured")
-        self.assertIn("aucun compte relié", u["text"])
-        self.assertIn("autorisation officielle de X", u["text"])
+        self.assertIn("compte non configuré", u["text"])
+        self.assertIn("aucune démo", u["text"])
         self.assertIn("OPENTV_X_ACCOUNT=0", u["text"])
         self.assertEqual((u["focus"], u["videos"], u["posts"], u["demo"]), ("home", 0, 0, False))
         self.assertEqual(u["after"], "/tv")
         self.assertNotIn("/api/x/feed|GET", u["requests"])                 # aucun fil demandé sans compte
-        self.assertIn("/api/x/status|GET", u["requests"])
+        self.assertIn("/api/x/account|GET", u["requests"])
         self.assertFalse(os.path.exists(marker))                            # /tv rechargée : témoin retiré
 
         # 2. compte fictif

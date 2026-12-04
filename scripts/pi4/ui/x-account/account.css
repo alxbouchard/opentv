@@ -1,11 +1,21 @@
-/* OpenTV Pi — écran « mode compte non relié » de la tuile X (account.mjs). Variables : styles.css du client X. */
-.otxa-panel { max-width: 1380px; margin: 120px auto 0; padding: 56px 72px; border-radius: 32px; background: var(--card);
+/* OpenTV Pi — écrans du compte de la tuile X (account.mjs) : non configuré, Connecter, QR, relié, confirmation.
+   Lisibles à 3 m (1920×1080), télécommande seule. Variables : styles.css du client X. */
+.otxa-panel { max-width: 1560px; margin: 96px auto 0; padding: 52px 72px; border-radius: 32px; background: var(--card);
   border: 3px solid var(--line); font-size: 32px; line-height: 1.45; }
-.otxa-panel h1 { margin: 0 0 28px; font-size: 48px; }
-.otxa-panel p { margin: 0 0 22px; }
+.otxa-panel h1 { margin: 0 0 28px; font-size: 52px; }
+.otxa-panel p { margin: 0 0 20px; }
 .otxa-panel .otxa-howto { color: var(--text); }
 .otxa-panel .otxa-note { color: var(--muted); font-size: 28px; }
-.otxa-home { display: inline-block; margin-top: 18px; padding: 16px 40px; border-radius: 18px; font-size: 32px;
-  background: #223040; color: var(--text); border: 4px solid var(--focus); outline: none; }
+.otxa-panel .otxa-reason { color: var(--warn); }
+.otxa-row { display: flex; gap: 28px; margin-top: 28px; }
+.otxa-btn { display: inline-block; padding: 18px 44px; border-radius: 18px; font: inherit; font-size: 34px; font-weight: 700;
+  background: #223040; color: var(--text); border: 4px solid transparent; outline: none; }
+.otxa-btn.is-focus { border-color: var(--focus); box-shadow: 0 0 0 6px rgba(79,176,255,.45); }
+.otxa-btn.otxa-danger.is-focus { background: #5a2020; }
+.otxa-btn:disabled { opacity: .6; }
+.otxa-qrwrap { display: flex; gap: 56px; align-items: center; }
+.otxa-qr { flex: none; border-radius: 12px; image-rendering: pixelated; }
+.otxa-steps { font-size: 34px; }
+.otxa-countdown { color: var(--warn); font-size: 30px; font-variant-numeric: tabular-nums; }
 .otxa-help { position: fixed; left: 0; right: 0; bottom: 0; padding: 22px 64px; background: #05070a; color: var(--muted);
   font-size: 28px; }

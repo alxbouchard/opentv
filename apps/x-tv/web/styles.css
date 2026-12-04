@@ -72,10 +72,11 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .otx-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .otx-media-msg { color: var(--muted); }
 
-.otx-exit { position: absolute; inset: 0; z-index: 5; background: rgba(5,7,10,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.otx-exit .otx-row { margin-top: 40px; }
-.otx-exit-q { font-size: 48px; font-weight: 700; margin: 0; }
+.otx-exit, .otx-menu { position: absolute; inset: 0; z-index: 5; background: rgba(5,7,10,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.otx-exit .otx-row, .otx-menu .otx-row { margin-top: 40px; }
+.otx-exit-q, .otx-menu-q { font-size: 48px; font-weight: 700; margin: 0; }
 .otx-danger.is-focus { background: #5a2020; }
 
 .otx-help { position: absolute; inset: auto 0 0 0; height: 96px; z-index: 6; display: flex; align-items: center; padding: 0 96px;
   background: #11161d; border-top: 2px solid var(--line); color: var(--muted); font-size: 28px; }
+.otx-head-menu { margin-left: 0; }

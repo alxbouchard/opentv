@@ -501,8 +501,8 @@
       $("htitle").textContent = it.title;
       $("htitle").className = "htitle";
       $("hmeta").textContent = "Ton fil X dans le client OpenTV (mode compte)";
-      $("hdesc").textContent = "OK ouvre X ici, sans x.com. Sans compte relié, X le dit et n'affiche rien. Retour " +
-        "revient à OpenTV.";
+      $("hdesc").textContent = "OK ouvre X ici, sans x.com : « Connecter » affiche un QR à scanner avec ton téléphone. " +
+        "Retour revient à OpenTV.";
     } else if (isApp(it)) {   // application : texte d'usage, aucune note, aucun badge
       setKicker(r.title);
       $("htitle").textContent = it.title;

@@ -75,6 +75,9 @@ DEFAULTS = {
     # tuile X ouvre le client X autonome sur /x-account/ (aucune démo ; sans adaptateur de compte : « non relié »).
     # Exige OPENTV_X_TV=1. Retour arrière : 0 (profil Chromium jamais touché)
     "OPENTV_X_ACCOUNT": "0",
+    # configuration du PROPRIÉTAIRE du compte X (mode compte) : JSON opentv 0600 hors dépôt (client OAuth, redirect_uri
+    # HTTPS exacte, certificat, state_dir). Absente => tuile « non configurée », aucune requête, aucun port ouvert.
+    "OPENTV_X_ACCOUNT_CONFIG": "/etc/opentv/x-account/x-account.json",
     # Réglages → « Éteindre la boîte » (0.7.23, poweroff.py) : arrêt propre confirmé à la TV (télécommande ou pavé du
     # téléphone appairé), exécuté par systemd (opentv-poweroff.service, OnSuccess=poweroff.target). 0 = entrée absente,
     # routes refusées, action root refusée (retour arrière sans désinstaller)
@@ -213,6 +216,9 @@ class Config:
         self.x_back = _bool(e["OPENTV_X_BACK"], "OPENTV_X_BACK")
         self.x_trial = _bool(e["OPENTV_X_TRIAL"], "OPENTV_X_TRIAL")
         self.x_account = _bool(e["OPENTV_X_ACCOUNT"], "OPENTV_X_ACCOUNT")
+        self.x_account_config = e["OPENTV_X_ACCOUNT_CONFIG"]
+        if not os.path.isabs(self.x_account_config):
+            raise ValueError("config: OPENTV_X_ACCOUNT_CONFIG doit être un chemin absolu")
         self.poweroff = _bool(e["OPENTV_POWEROFF"], "OPENTV_POWEROFF")
         # demande d'arrêt : tmpfs SEULEMENT (/run/opentv-poweroff, tmpfiles root:opentv 0730 ; jamais créé par le
         # service) ; témoin de désinstallation lu par l'action root (même parent que OPENTV_RUN_DIR)

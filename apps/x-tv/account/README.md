@@ -75,6 +75,15 @@ ctx = compose(settings, state_dir=…, api_transport=UrllibTransport(), oauth_tr
 srv = build_account_host(ctx, host="127.0.0.1", port=8790)
 ```
 
+`compose`, `HostContext`, `provider_config_for` et `load_owner_config` vivent dans `x_account/assembly.py` (sans
+serveur HTTP) ; `host.py` les réexporte.
+
+**Service OpenTV Pi** (tuile X en mode compte) : `x_account/tv.py` (`TvAccount`) réunit cette composition et
+`AccountGateway` derrière l'interface du service TV : `status`, `capabilities`, `feed` (`FeedRefused` : `no_account`,
+`api_disabled`, `budget_exhausted`, `credits`, `rate_limited`, `forbidden`, `upstream`), `set_action`, `view`,
+`connect`, `cancel`, `disconnect` et `close`. Le service l'instancie par `scripts/pi4/opentv_pi/xaccountlink.py` avec
+les mêmes fichiers de propriétaire. Parcours télé, prérequis et banc : `scripts/pi4/X-ACCOUNT.md`.
+
 - `AccountManager.token_source()` : mémoire seulement, **aucun réseau** (respecte `XOfficialProvider.capabilities()`).
 - `AccountManager.ensure_fresh()` : seul point de refresh, une tentative au plus par 30 s ; `invalid_grant` ⇒ fichier
   effacé, `reconnect_required`.

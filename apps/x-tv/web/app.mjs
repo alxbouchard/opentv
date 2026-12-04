@@ -1,6 +1,10 @@
 // OpenTV X living-room client: remote-only UI over an injected data source.
-// createApp({ root, data, mode, onExit, mediaOrigins }) -> { ready, state, destroy }
+// createApp({ root, data, mode, onExit, mediaOrigins, menu? }) -> { ready, state, destroy }
 //   data:  { feed(): Promise<{posts, capabilities?}>, setAction(postId, kind, desired): Promise<Reply> }
+//   menu (optional, host-provided, e.g. the account host): { label, title, choices: [{id, label, danger?}], onChoose(id) }
+//     A second header control (→ from « Actualiser », or from « Réessayer » on a status screen) opens a modal
+//     with these choices, arrows + OK only. choices[0] closes the modal (no callback); any other choice calls
+//     onChoose(id) once (the host decides: disconnect, leave…). Without `menu` nothing changes.
 // Media: the shipped controller of ./media.mjs (createMediaController) is imported directly,
 // with no fallback. Each allowed video is ONE real <video> element living in its post card
 // in the feed; opening the post moves that same element into the detail (it keeps playing)
@@ -24,14 +28,17 @@ const HELP = {
   refresh: 'OK Actualiser le fil · ↓ Publications · Retour Quitter',
   detail: '← → Choisir · Retour Revenir au fil',
   exit: '← → Choisir · OK Valider · Retour Rester',
+  menu: '← → Choisir · OK Valider · Retour Revenir au fil',
   status: 'OK Réessayer · Retour Quitter',
   loading: 'Chargement… · Retour Quitter',
 };
 const CTRL_NAMES = { media: 'Vidéo', sound: 'Son', like: 'J’aime', bookmark: 'Signet' };
 const VIDEO_EVENTS = ['play', 'playing', 'pause', 'ended', 'error', 'loadedmetadata', 'volumechange', 'emptied'];
 
-export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = [], origin = location.origin }) {
+export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = [], origin = location.origin, menu = null }) {
   if (!data || typeof data.feed !== 'function' || typeof data.setAction !== 'function') throw new TypeError('data source');
+  if (menu !== null && (!menu || typeof menu.onChoose !== 'function' || !Array.isArray(menu.choices) || menu.choices.length < 2)) throw new TypeError('menu');
+  const menuSize = menu ? menu.choices.length : 0;
   if (mode !== 'demo' && mode !== 'compte') throw new TypeError('mode');
   if (typeof createMediaController !== 'function') throw new TypeError('media controller');
 
@@ -73,7 +80,12 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   const refresh = el('div', 'otx-refresh', '⟳ Actualiser le fil');
   refresh.setAttribute('role', 'button');
   refresh.tabIndex = -1;
+  const headMenu = el('div', 'otx-refresh otx-head-menu', menu ? String(menu.label || 'Compte') : '');
+  headMenu.setAttribute('role', 'button');
+  headMenu.tabIndex = -1;
+  headMenu.dataset.choice = 'menu';
   header.append(title, badge, refresh);
+  if (menu) header.append(headMenu);
   const feedBox = el('main', 'otx-feed');
   const lane = el('div', 'otx-lane');
   feedBox.append(lane);
@@ -84,7 +96,14 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   const statusBtn = el('div', 'otx-btn otx-retry', 'Réessayer');
   statusBtn.setAttribute('role', 'button');
   statusBtn.tabIndex = -1;
-  status.append(statusMsg, statusBtn);
+  const statusMenu = el('div', 'otx-btn otx-status-menu', menu ? String(menu.label || 'Compte') : '');
+  statusMenu.setAttribute('role', 'button');
+  statusMenu.tabIndex = -1;
+  statusMenu.dataset.choice = 'menu';
+  const statusRow = el('div', 'otx-row');
+  statusRow.append(statusBtn);
+  if (menu) statusRow.append(statusMenu);
+  status.append(statusMsg, statusRow);
   const detail = el('section', 'otx-detail');
   detail.setAttribute('role', 'dialog');
   detail.setAttribute('aria-label', 'Publication');
@@ -99,8 +118,25 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   leave.dataset.choice = 'leave';
   exitRow.append(stay, leave);
   exit.append(exitQ, exitRow);
+  const menuBox = el('section', 'otx-menu');
+  menuBox.setAttribute('role', 'dialog');
+  const menuBtns = [];
+  if (menu) {
+    const q = el('p', 'otx-menu-q', String(menu.title || menu.label || 'Compte'));
+    const row = el('div', 'otx-row');
+    for (const c of menu.choices) {
+      const b = el('div', c.danger ? 'otx-btn otx-danger' : 'otx-btn', String(c.label));
+      b.setAttribute('role', 'button');
+      b.tabIndex = -1;
+      b.dataset.choice = String(c.id);
+      menuBtns.push(b);
+      row.append(b);
+    }
+    menuBox.append(q, row);
+  }
+  menuBox.hidden = true;
   const help = el('footer', 'otx-help');
-  app.append(header, feedBox, status, detail, exit, help);
+  app.append(header, feedBox, status, detail, exit, menuBox, help);
   root.append(app);
 
   // ---- state helpers
@@ -397,9 +433,10 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   // The refresh zone deselects (sound off); the exit question blocks (sound off) but keeps
   // the selection so « Rester » gives the sound back without another key.
   function syncMedia() {
-    const onRefresh = nav.zone === 'refresh' && (nav.view === 'feed' || (nav.view === 'exit' && nav.back === 'feed'));
+    const modal = nav.view === 'exit' || nav.view === 'menu';
+    const onRefresh = nav.zone === 'refresh' && (nav.view === 'feed' || (modal && nav.back === 'feed'));
     const sel = screen.kind === 'ready' && !onRefresh ? nav.postId : null;
-    const blocked = nav.view === 'exit';
+    const blocked = modal;
     if (blocked !== mBlocked) { mBlocked = blocked; media.setBlocked(blocked); }
     if (sel !== mSel) { mSel = sel; media.select(sel); } else media.refresh();
   }
@@ -414,6 +451,8 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     statusBtn.hidden = screen.kind === 'loading';
     feedBox.hidden = !ready;
     refresh.hidden = !ready;
+    headMenu.hidden = !ready || !menu;
+    menuBox.hidden = nav.view !== 'menu';
     detail.hidden = !(ready && (nav.view === 'detail' || (nav.view === 'exit' && nav.back === 'detail')));
     exit.hidden = nav.view !== 'exit';
 
@@ -451,8 +490,13 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       if (n) n.textContent = noteFor(detailFor);
     }
 
-    refresh.classList.toggle('is-focus', nav.view === 'feed' && nav.zone === 'refresh');
-    statusBtn.classList.toggle('is-focus', !ready && screen.kind !== 'loading' && nav.view !== 'exit');
+    const headSel = menu ? nav.head : 0;
+    refresh.classList.toggle('is-focus', nav.view === 'feed' && nav.zone === 'refresh' && !headSel);
+    headMenu.classList.toggle('is-focus', nav.view === 'feed' && nav.zone === 'refresh' && !!headSel);
+    statusBtn.classList.toggle('is-focus', !ready && screen.kind !== 'loading' && nav.view === 'feed' && !headSel);
+    statusMenu.classList.toggle('is-focus', !ready && screen.kind !== 'loading' && nav.view === 'feed' && !!headSel);
+    statusMenu.hidden = !menu || screen.kind === 'loading';
+    menuBtns.forEach((b, i) => b.classList.toggle('is-focus', nav.view === 'menu' && nav.menuChoice === i));
     stay.classList.toggle('is-focus', nav.view === 'exit' && nav.exitChoice === 0);
     leave.classList.toggle('is-focus', nav.view === 'exit' && nav.exitChoice === 1);
 
@@ -460,13 +504,19 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     let target = null;
     let hint = '';
     if (nav.view === 'exit') { target = nav.exitChoice ? leave : stay; hint = HELP.exit; }
+    else if (nav.view === 'menu') { target = menuBtns[nav.menuChoice] || null; hint = HELP.menu; }
     else if (!ready) {
-      target = screen.kind === 'loading' ? status : statusBtn;
-      hint = screen.kind === 'loading' ? HELP.loading : HELP.status;
+      target = screen.kind === 'loading' ? status : (headSel ? statusMenu : statusBtn);
+      hint = screen.kind === 'loading' ? HELP.loading
+        : menu ? `OK ${headSel ? menu.label || 'Compte' : 'Réessayer'} · ← → Choisir · Retour Quitter` : HELP.status;
     } else if (nav.view === 'detail') {
       target = detail.querySelector('.otx-ctrl.is-focus');
       hint = target ? `${target.dataset.next} · ${HELP.detail}` : HELP.detail;
-    } else if (nav.zone === 'refresh') { target = refresh; hint = HELP.refresh; }
+    } else if (nav.zone === 'refresh') {
+      target = headSel ? headMenu : refresh;
+      hint = !menu ? HELP.refresh : headSel ? `OK ${menu.label || 'Compte'} · ← Actualiser · ↓ Publications · Retour Quitter`
+        : `OK Actualiser le fil · → ${menu.label || 'Compte'} · ↓ Publications · Retour Quitter`;
+    }
     else {
       const art = cards.get(nav.postId);
       if (nav.zone === 'action' && art) {
@@ -512,6 +562,11 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       case 'media': togglePlay(effect.postId); break;
       case 'sound': toggleSound(effect.postId); break;
       case 'exit': handoffExit(); onExit(); break;
+      case 'menu': { // host choice (choice 0 never gets here): called once, after this key's render
+        const c = menu && menu.choices[effect.choice];
+        if (c) queueMicrotask(() => menu.onChoose(String(c.id)));
+        break;
+      }
       default: break;
     }
   }
@@ -526,7 +581,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       if (e.repeat || okHeld) return;
       okHeld = true;
     } else if (k === 'back' && e.repeat) return;
-    const ctx = { screen: screen.kind, ids: posts.map((p) => p.id), hasMedia };
+    const ctx = { screen: screen.kind, ids: posts.map((p) => p.id), hasMedia, menu: menuSize };
     const r = reduce(nav, k, ctx);
     nav = r.s;
     run(r.effect);

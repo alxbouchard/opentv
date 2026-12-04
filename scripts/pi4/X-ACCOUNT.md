@@ -1,108 +1,182 @@
-# Tuile X en mode compte (`OPENTV_X_ACCOUNT`) — migration réversible, NON activée au salon
+# Tuile X en mode compte (`OPENTV_X_ACCOUNT`) — l'application X d'OpenTV reliée au compte X officiel
 
-État : **préparé, désactivé par défaut, non validé en salon, non installé.** Aucun compte X n'est relié : le mode compte
-n'est pas « prêt » et ne doit pas être activé au salon tant que le raccord ci-dessous n'est pas livré et validé.
+État : **raccordé et exercé au banc, désactivé par défaut, non installé, non validé en salon.** La tuile X ouvre
+l'application X d'OpenTV (`/x-account/`) quand `OPENTV_X_ACCOUNT=1`. Elle se connecte au compte d'Alex par
+l'autorisation **officielle** de X approuvée sur le téléphone (OAuth 2.0 PKCE), sans clavier ni mot de passe sur la
+télé, puis lit le fil « Abonnements » par l'API officielle. La lecture ne démarre qu'avec un budget privé
+explicitement autorisé par Alex. Rien n'a été fait avec un vrai compte X, une vraie app X ou de l'argent réel.
 
-## Ce qui change selon le drapeau
+## Parcours à la télécommande (flèches + OK seulement)
 
-| `OPENTV_X_ACCOUNT` | Tuile « X » (Applications) | Routes | « X · Essai » |
-|---|---|---|---|
-| `0` (défaut) | `https://x.com/home` dans le profil du kiosque, **comme avant** | `/x-account/`, `/api/x/*` → 404 | inchangée (démo, son drapeau) |
-| `1` (+ `OPENTV_X_TV=1`) | même titre, même place ; ouvre `/x-account/` (client X autonome d'OpenTV), jamais x.com | route statique fermée + transport `/api/x/*` | inchangée, toujours distincte |
+1. **Tuile X** → OK. Sans configuration du propriétaire : « compte non configuré », rien d'autre (aucune démo).
+2. **Connecter** (au focus) → OK. La télé affiche un **QR dessiné localement** (`qrcode.js` déjà livré, aucun service
+   externe) de l'URL officielle `https://x.com/i/oauth2/authorize?…` générée par le service (S256, `state` unique,
+   `redirect_uri` exacte, scopes minimaux `tweet.read users.read offline.access`), un compte à rebours et
+   **Annuler** au focus. Le service ouvre **seulement à ce moment** le retour HTTPS sur le LAN.
+3. Le téléphone scanne le QR, ouvre x.com, Alex se connecte si besoin puis **accepte chez X**. X renvoie le téléphone
+   vers `https://<nom>:8443/x/oauth/callback`. Le service vérifie l'hôte, le chemin, la requête et le `state`, puis
+   échange le code (avec le verifier, qui ne quitte jamais le service). Il range les jetons (opentv 0600) et referme le
+   port. La télé, qui interroge toutes les 2 s, passe d'elle-même à l'écran suivant.
+4. **Compte relié, budget à zéro** (défaut) : « Lecture du fil désactivée : aucun budget d'API… aucune requête… aucun
+   coût ». Boutons : Réessayer · **Revenir à OpenTV** (focus) · Déconnecter le compte X. Le fil n'est pas demandé.
+5. **Budget autorisé** : le fil réel s'affiche (même client que « X · Essai » : ↑↓ sélection avec son, → contrôles,
+   OK détail). J'aime/Signet restent **barrés** (aucune écriture consentie par défaut).
+6. **Compte X** : ↑ jusqu'à « ⟳ Actualiser le fil », → **Compte X**, OK : Revenir au fil · Déconnecter le compte X ·
+   Quitter X. **Déconnecter** demande une confirmation (**Annuler** au focus) puis efface les jetons de la boîte et
+   les révoque chez X. Si X ne confirme pas, l'écran dit de retirer OpenTV dans x.com › Paramètres › Applications
+   connectées.
 
-Retour arrière : remettre `OPENTV_X_ACCOUNT=0` puis `sudo systemctl restart opentv.service` (et recharger `/tv`).
-Rien d'autre à défaire : la route ne pose aucun cookie, le client n'utilise aucun stockage web, ne navigue jamais vers
-x.com et ne touche pas le profil Chromium ; la session x.com existante reste celle d'avant (testé : en-têtes sans
-`Set-Cookie`, sources sans `localStorage`/`sessionStorage`/`indexedDB`/`document.cookie`, aucune requête hors loopback
-depuis `/x-account/`). L'extension X du kiosque reste chargée (`OPENTV_X_TV=1`) mais ne s'injecte que sur x.com.
+États lisibles, aucune facturation par OpenTV et aucun nouvel essai automatique :
 
-## Aucune démo implicite
+| Situation | Ce qu'affiche la télé | Requêtes API |
+|---|---|---|
+| QR annulé / expiré / refusé sur le téléphone / échec | raison + **Connecter** | 0 |
+| retour HTTPS impossible (IP changée, port pris) | « n'a pas pu s'ouvrir… rien n'a été envoyé » | 0 |
+| relié, pas de `x-api-budget.json` | budget à zéro (étape 4) | 0 |
+| plafond quotidien atteint | « Rien n'est envoyé à X avant minuit UTC » | 0 |
+| X : 402 / `usage-capped` (crédits, plafond de dépense) | « crédits d'API épuisés ou plafond de dépense… » | 1 refusée |
+| X : 429 | « X limite temporairement les lectures » | 1 refusée |
+| X : 403 / 401 | droits insuffisants / « déconnecte puis reconnecte » | 1 refusée |
 
-`ui/x-account/account.mjs` n'importe pas `createDemoData` et ignore `?mode=demo`. Sans adaptateur de compte,
-`/api/x/status` répond `not_configured` (jamais `connected`), le fil n'est même pas demandé et l'écran dit :
-« aucun compte relié », comment la connexion se fera **sans clavier** (autorisation officielle de X approuvée sur le
-téléphone, rien tapé sur la télé, aucun mot de passe donné à OpenTV) et que **ce parcours n'est pas encore installé**.
-Aucune URL n'est affichée ni inventée, aucune connexion n'est simulée. OK ou Échap ramène à `/tv`.
+La correspondance 402/`usage-capped` → « crédits » est une **hypothèse** (la doc X dit seulement « solde ≤ 0 ⇒
+requêtes bloquées ») : à confirmer au premier refus réel.
 
-## Contrats d'intégration
+## Sécurité, uid, LAN
 
-**Page ↔ service** (même origine, portes TV : loopback, `Host`, UID du kiosque, clé TV `X-OpenTV-TV` injectée dans
-`index.html` comme pour `tv.html`) — contrat du client web (`apps/x-tv/web/README.md`) inchangé :
+- Page ↔ service : mêmes portes que `/tv` (boucle locale, `Host`, **UID du kiosque**, clé TV), `Origin` exacte et
+  `Sec-Fetch-Site` same-origin pour les POST, corps exactement `{}`, une opération de compte à la fois.
+- La page ne reçoit **jamais** de jeton, de code, de verifier ni de secret client. `GET /api/x/account` renvoie une
+  liste fermée de clés. L'URL d'autorisation n'est rendue que si elle commence par l'URL officielle de X. Le journal
+  du service ne contient que des opérations (`connect`/`cancel`/`disconnect`, issue), jamais d'URL.
+- Exposition LAN : **un seul** port, HTTPS (TLS ≥ 1.2, certificat du nom), lié à l'IP LAN précise configurée et ouvert
+  seulement entre « Connecter » et la fin de la demande : consommée, annulée, expirée (10 min) ou **abandonnée**
+  (la télé n'affiche plus le QR depuis 15 s, p. ex. après un Retour physique). Il n'accepte que le
+  chemin exact, le `Host` exact et une source privée. Aucun autre service n'est exposé. Le compte n'est jamais lisible
+  depuis le LAN.
+- Fichiers : configuration et secrets dans `/etc/opentv/x-account/` (dossier root:opentv 0750, fichiers opentv 0600).
+  L'état privé (jetons, budget, compteur) est dans `/var/lib/opentv/x-account/` (opentv 0700). Ces deux dossiers sont
+  créés par `tmpfiles`. Le service refuse tout fichier mal protégé, d'un autre propriétaire, lié symboliquement ou
+  dans un dépôt Git (`config_refused`, aucun port). Le kiosque (`opentv-kiosk`) ne peut lire aucun de ces fichiers. Le
+  profil Chromium du kiosque n'est **ni lu ni modifié** : aucun cookie, aucun stockage, aucune navigation vers x.com.
+- Pas de second compte : « Connecter » n'existe que déconnecté, et le service refuse une 2e demande (409).
 
-- `GET /api/x/status` → `{ok, mode:"compte", state:"not_configured"|"disconnected"|"connected"}`
-- `GET /api/x/feed` → `{posts:[{id, author, text, liked, bookmarked, videoUrl?, quote?}], capabilities?:{like, bookmark}}` ;
-  `503 not_configured`, `401 auth`, `502 upstream` (aucun détail d'erreur transmis).
-- `POST /api/x/action` `{postId, kind:"like"|"bookmark", desired:bool}` (Origin = page, JSON exact, ≤ 512 o) →
-  `{status:"confirmed"|"accepted"|"unknown"|"denied", value?}`.
-- Côté page : `createGatewayData({fetch: keyedFetch()})` — seule adaptation : l'en-tête de clé et la liste fermée des
-  trois chemins. `Sec-Fetch-Site` autre que `same-origin` → 403.
+## Médias X
 
-**Service ↔ compte** : `app.x_account_adapter` (Python, **injecté par le code d'assemblage**, jamais chargé depuis
-une configuration ; `None` par défaut) :
+Les vidéos du fil sont les variants MP4 `https://video.twimg.com/…` de l'API. Le banc hors compte
+`apps/x-tv/media-tests/kiosk-policy/` montre que la politique du kiosque (`URLBlocklist: *`) bloque les
+**navigations** vers ce domaine, mais pas les **vidéos** d'une page `http://127.0.0.1`. **Aucun élargissement de
+politique** n'est fait. Mesure sur Chromium 156 Debian, pas sur le Chromium de la Pi : à confirmer au salon.
 
-```
-status() -> "connected" | "disconnected"
-capabilities() -> {"like": bool, "bookmark": bool}     # droit COURANT d'écrire, relu à chaque action
-feed() -> {"posts": [...], "capabilities": {...}}     # lève xaccount.AuthRequired / toute autre exception = upstream
-set_action(post_id, kind, desired) -> {"status": ..., "value"?: bool}
-```
+## Prérequis pour Alex (rien de cela n'est simulable)
 
-Portes d'action du service, avant tout appel à `set_action` (en plus du `=== true` du client) : post de premier
-niveau du **dernier fil servi** (jamais un post cité), capacité `True` à ce fil **et** maintenant, état servi connu
-(booléen) et opposé à `desired`, une seule écriture en vol. Refus = `denied` sans appel. `accepted`/`unknown` rendent
-l'état inconnu jusqu'au prochain fil (un 2e OK ne réécrit donc jamais). Aucun identifiant ni texte journalisé.
+1. **App X** dans `console.x.com` (compte développeur, Developer Agreement) : OAuth 2.0 activé, type **Web App**
+   (client confidentiel). Callback URL **exactement** `https://xtv.<ton-domaine>:8443/x/oauth/callback`. Noter le
+   Client ID et le Client Secret.
+2. **Nom + certificat** : `xtv.<ton-domaine>` doit résoudre **sur le Wi-Fi de la maison** vers l'IP LAN de la Pi
+   (IP réservée dans le routeur). Il faut aussi un certificat **publiquement reconnu** pour ce nom, par exemple
+   Let's Encrypt par défi DNS-01 : aucun port ouvert sur Internet. Vérifier que le routeur n'écarte pas une réponse
+   DNS vers une IP privée. Le port **8443** est imposé : le service n'a pas le droit d'écouter sur 443.
+3. **Fichiers sur la Pi** (dossiers créés par l'installation) :
 
-## Raccord restant (aucun « ready »)
+   ```sh
+   sudo install -o opentv -g opentv -m 0600 client-secret   /etc/opentv/x-account/client-secret
+   sudo install -o opentv -g opentv -m 0600 fullchain.pem   /etc/opentv/x-account/tls.pem
+   sudo install -o opentv -g opentv -m 0600 privkey.pem     /etc/opentv/x-account/tls.key
+   sudo install -o opentv -g opentv -m 0600 x-account.json  /etc/opentv/x-account/x-account.json
+   ```
 
-1. **Adaptateur réel** : relier `apps/x-tv/gateway.py` (`AccountGateway`) + `apps/x-tv/provider/x_official`
-   (`XOfficialProvider`) à l'interface ci-dessus, les empaqueter dans l'installeur et les instancier dans le service.
-   Non fait ici (zones provider/gateway/serveur de dev non modifiées).
-2. **Autorisation du compte sans clavier** : parcours OAuth 2.0 PKCE officiel de X approuvé sur le téléphone, stockage
-   du jeton côté service (root/opentv, hors Git), révocation. Aucune app X, aucun consentement ni budget approuvé à ce
-   jour (voir `apps/x-tv/provider/RAPPORT.md`) ; le fil officiel est chronologique, pas « Pour toi » ; l'écriture
-   J'aime n'est pas offerte en libre-service.
-3. **Médias X** : la CSP autorise `https://video.twimg.com`, mais la politique Chromium du kiosque
-   (`URLBlocklist: *`, `URLAllowlist` sans twimg) n'a pas été modifiée : la lecture de médias X réels sur la Pi est
-   **non vérifiée**. Les clips du banc sont servis à une URL de fixture même origine.
-4. **Retour physique court** (voir ci-dessous).
+   avec `x-account.json` :
 
-## Télécommande : ce qui est vérifié, et la limite de la sortie physique
+   ```json
+   {"version": 1, "client_id": "<Client ID>", "client_secret_file": "/etc/opentv/x-account/client-secret",
+    "redirect_uri": "https://xtv.<ton-domaine>:8443/x/oauth/callback",
+    "callback_bind": "<IP LAN de la Pi>", "callback_port": 8443,
+    "tls_cert_file": "/etc/opentv/x-account/tls.pem", "tls_key_file": "/etc/opentv/x-account/tls.key",
+    "state_dir": "/var/lib/opentv/x-account", "features": {"offline_access": true}}
+   ```
 
-Vérifié au banc (Chromium complet réel, fichiers installés par `install.sh --root`, vrai service, compte fictif,
-`tests/test_x_account.py::TestXAccountTileBrowser`) depuis la **tuile** X de `/tv` :
+   Vérifier sans réseau : `sudo -u opentv /opt/opentv/bin/opentv-pi x-account status` → `"configured": true`.
+4. **Activer la tuile** : `OPENTV_X_ACCOUNT=1` (avec `OPENTV_X_TV=1`) dans `/etc/opentv/opentv.env`, puis
+   `sudo systemctl restart opentv.service`. Ensuite, sur la télé : tuile X → Connecter → scanner → accepter.
+5. **Budget (seulement si Alex accepte la dépense)** : crédits et **plafond de dépense** dans la console X, puis
+   `sudo -u opentv /opt/opentv/bin/opentv-pi x-account budget 50` (requêtes par jour UTC, 1 à 1000).
+   `… x-account budget off` coupe aussitôt toute lecture. Un fil sans écriture coûte au moins 2 requêtes
+   (`users/me` + fil). Le coût réel se lit dans la console après le premier appel (voir
+   `apps/x-tv/provider/RAPPORT.md`).
+6. Optionnel : `"like_read": true, "bookmark_read": true` (état J'aime/Signet, lectures en plus) et
+   `"bookmark_write": true` (Signet en écriture, consentement + dépense). J'aime en écriture : jamais (retiré du
+   self-serve par X).
 
-- OK sur la tuile : le service pose le témoin « X ouvert » puis la page ouvre `/x-account/`.
-- ↓ / ↑ : la vidéo sélectionnée démarre **avec le son**, la précédente est coupée **et mise en pause** (niveau et
-  fréquence mesurés par lecteur : 440 Hz puis 660 Hz puis 440 Hz) ; post texte = silence ; rafale de 7 flèches = au
-  plus un lecteur hors pause ; **aucune écriture** au défilement, aucun clic.
-- → : contrôles du post (▶, Son, J'aime) ; **OK tenu** (1 appui + 5 répétitions) = **une seule** écriture.
-- OK sur le post : détail (même `<video>`, lecture conservée) ; **Échap** (Retour clavier) : retour au même post du
-  fil, vidéo revenue dans sa carte ; Échap au fil : « Quitter X ? » (Rester au focus) ; → Quitter + OK : `/tv`, aucun
-  nouveau lecteur ni requête média ensuite.
-- **KEY_EXIT 174** sur un périphérique `vc4-hdmi` simulé, vraie aide (`OPENTV_X_BACK=1`) et vraie action root :
-  depuis le **détail**, aucune page n'accuse le Retour → après l'attente d'accusé (`ACK_S` = 3 s, mesuré 3,1 s) le
-  kiosque est relancé → `/tv`, témoin retiré, aide désarmée. Un 174 venu d'un clavier n'est jamais lu.
+Retour arrière : `OPENTV_X_ACCOUNT=0` puis redémarrer `opentv.service`. La tuile rouvre x.com avec la session
+intacte. Pour oublier le compte : « Déconnecter le compte X » sur la télé, ou supprimer
+`/var/lib/opentv/x-account/x-oauth-tokens.json` puis révoquer dans x.com.
 
-**Limite exacte de la sortie physique** : la touche Retour Samsung n'est pas délivrée à la page (Chromium/Wayland) et
-le relais de Retour court (`/api/tv/x/remote`) n'accepte que l'origine de l'extension x.com. Dans le mode compte,
-**tout Retour physique** (court ou tenu, depuis le fil, le détail ou « Quitter X ? ») **quitte donc X par la relance du
-kiosque** : appui court après ≈ 3 s (mesuré au banc) ; appui tenu après ≈ 1 s + 4 s (`HOLD_S` + `EXIT_GRACE_S`, lu
-dans le code, non mesuré ici) — jamais un pas en arrière dans le client, jamais l'état restauré ; la lecture en cours
-est coupée par la relance. Détail → fil et « Quitter X ? » ne sont atteignables qu'au **clavier** (Échap/Retour
-arrière) ou par une télécommande qui envoie ces touches à Chromium — **pas** par le Retour Samsung tel qu'il arrive
-aujourd'hui. Relayer ce Retour à la page locale (accusé par document, comme `xremote.js`) est un raccord à faire.
+## Contrats
 
-Non vérifié : télécommande Samsung physique, son audible sur la TV et sortie HDMI, passage à « Regarder » après ce
-client sur la Pi, vrai compte, persistance côté X, médias `video.twimg.com` réels.
+**Page ↔ service** (`opentv_pi/xaccount.py`) :
+
+- `GET /api/x/account` → `{ok, mode:"compte", configured, reason?, account?:{state, reason?, authorizeUrl?,
+  expiresIn?, scopes?, offline?}, api?:{enabled, reason, limit, used, remaining}, feed?:"following"}`
+- `POST /api/x/account/connect|cancel|disconnect` (corps `{}`) → vue ci-dessus (+ `remoteRevoked` à la
+  déconnexion) · `409 already_connected|busy` · `503 callback_unavailable|not_configured`
+- `GET /api/x/feed` → `{posts, capabilities}` · `401 auth` · `403 api_disabled|forbidden` · `429 budget_exhausted` ·
+  `402 credits` · `503 rate_limited|not_configured` · `502 upstream`
+- `GET /api/x/status`, `POST /api/x/action` : inchangés (portes d'action du service avant tout appel).
+
+**Service ↔ compte** : `xaccountlink.build(cfg, log)` (appelé par `App`) compose, sans les modifier,
+`x_account.assembly.compose` (AccountManager + ApiBudget + XOfficialProvider sur BudgetedTransport →
+UrllibTransport) et `AccountGateway`, derrière `x_account.tv.TvAccount`. L'installation livre
+`/opt/opentv/lib/x_account/`, `/opt/opentv/lib/x_official/` et `/opt/opentv/lib/xtv_gateway.py` (octets identiques
+aux sources). Seule couture de test : le transport (le vrai `UrllibTransport`, résolution épinglée sur la boucle
+locale). Aucune variable d'environnement ne permet d'en injecter un.
+
+**Client web** : `createApp({…, menu})` accepte un menu d'hôte facultatif (en-tête « Compte X », aussi à côté de
+« Réessayer »), flèches + OK. Sans `menu`, rien ne change (« X · Essai »).
+
+## Vérifié au banc
+
+`tests/test_x_account_link.py::TestXAccountLinkBrowser` : `install.sh --root`. Service lancé **depuis
+l'arborescence installée**, avec vérification que tous les modules en viennent. Fabrique de production, vrai Chromium
+1920×1080 depuis la tuile. Faux X TLS **strictement en boucle locale** (consentement fixture), téléphone simulé par
+le vrai client TLS épinglé.
+
+- QR décodé depuis la **capture plein écran** (OpenCV, sans recadrage) : URL officielle exacte, version 14,
+  7 px/module, port ouvert pendant le QR seulement ; la télé n'a rien envoyé à X.
+- Annuler → port fermé ; l'ancien QR mène à une connexion refusée, aucun échange de jeton.
+- Nouveau QR (état différent) → téléphone → « OpenTV est relié » → la télé passe seule à « compte relié ». Zéro
+  requête API (seul l'échange OAuth), jetons 0600, 2e connexion refusée (409). La commande installée
+  `x-account status` voit le compte sans réseau.
+- Budget écrit → ← OK Réessayer → fil réel (2 requêtes : `users/me` + fil). Les vidéos `video.twimg.com` sont servies
+  par un clip local intercepté. J'aime/Signet barrés, aucune mutation.
+- ↑ → OK → → OK → (confirmation, Annuler au focus) → OK : une seule déconnexion, jetons effacés, 2 révocations,
+  → OK → `/tv`.
+- Aucun jeton, code, verifier ni secret client dans les requêtes, les réponses `/api/x/*` et les textes du
+  navigateur, ni dans le journal ou le stderr du service. Aucune connexion hors boucle locale (service et navigateur).
+
+`tests/test_x_account_link.py` (sans navigateur) couvre aussi le refus de configuration (journalisé par type
+seulement), le consentement refusé, les refus de X (402, `usage-capped`, 429, 403, 500 ; une seule requête,
+aucune reprise), la liste fermée de la vue, les portes POST et la commande `x-account`.
+
+Non vérifié : vrai serveur et vrai consentement X, acceptation de la `redirect_uri` par X, résolution DNS LAN et
+certificat sur le téléphone d'Alex, coût réel, télécommande Samsung physique, Chromium de la Pi, sortie HDMI.
+
+## Télécommande physique : limite de la sortie
+
+La touche Retour Samsung n'est pas délivrée à la page, et le relais de Retour court (`/api/tv/x/remote`) n'accepte
+que l'extension x.com. En mode compte, **tout Retour physique quitte X par la relance du kiosque** : ≈ 3 s mesurées au
+banc (`TestXAccountTileBrowser`). Un QR en cours est alors annulé par le service 15 s après la dernière
+interrogation de la page (port refermé). **Annuler, Déconnecter et Quitter X sont
+donc des boutons** atteints avec flèches + OK. Le relais du Retour vers cette page relève du lot parallèle (non touché
+ici).
 
 ## Tests
 
 ```sh
 cd scripts/pi4
-python3 -m unittest -v tests.test_x_account            # contrat, drapeau, retour arrière, portes (sans navigateur)
-OPENTV_TEST_PLAYWRIGHT=…/playwright-core OPENTV_TEST_CHROME_FULL=…/chrome \
-  python3 -m unittest -v tests.test_x_account.TestXAccountTileBrowser   # banc Chromium, sous le verrou partagé
+python3 -m unittest -v tests.test_x_account tests.test_x_account_link        # sans navigateur
+PATH=~/.hermes/node/bin:$PATH OPENTV_TEST_PLAYWRIGHT=…/playwright-core OPENTV_TEST_CHROME_FULL=…/chrome \
+  python3 -m unittest -v tests.test_x_account_link.TestXAccountLinkBrowser   # sous le verrou Chromium partagé
 ```
 
-Le banc exige `node`, `ffmpeg` (clips 440/660 Hz générés dans un dossier temporaire), un Chromium complet et la
-politique de lecture par défaut (`--mute-audio`, mesure par analyseur non relié à la sortie).
+Le banc navigateur exige `node`, `ffmpeg`, `openssl`, `cv2` (décodage du QR) et un Chromium complet. Les captures
+vont dans `OPENTV_TEST_SHOT_DIR` (refusé dans le dépôt).

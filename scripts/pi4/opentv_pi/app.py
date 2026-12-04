@@ -16,7 +16,7 @@ import time
 from . import (VERSION, agents, bootid, canvas_tools, canvas_tv, cec, config, fsutil, musesetup, netjobs, netstate,
                nethelper, peeruid, phoneremote, tools, tvcontrol, validate, wifiscan)
 from .foryou import ForYou, EngineError
-from . import poweroff, promotion, xaccount, xcontext, xentry, xescape, xprobe
+from . import poweroff, promotion, xaccount, xaccountlink, xcontext, xentry, xescape, xprobe
 from . import source as sourcemod
 from .playback import Playback
 from .playerclient import PlayerClient
@@ -172,7 +172,7 @@ def _boot_id(proc_root):
 
 class App:
     def __init__(self, cfg, runner=nethelper.default_runner, mono=time.monotonic, log=_noop_log, cec_root="/",
-                 proc_root="/proc", hostname=None, resolver=resolve_ipv4, clock_synced=None):
+                 proc_root="/proc", hostname=None, resolver=resolve_ipv4, clock_synced=None, x_account_transport=None):
         self.cfg, self.runner, self.mono, self.log, self.cec_root = cfg, runner, mono, log, cec_root
         self.lock = threading.RLock()
         self.fy_lock = threading.Lock()   # « Pour toi » (SQLite, catalogue) : jamais sous self.lock, que tick() prend
@@ -252,7 +252,7 @@ class App:
         # X TV : UN post partagé par Alex (← sur x.com, TTL 10 min) + sonde canari (xprobe, TTL court) ; mémoire seule
         self.x_context, self.x_probe = xcontext.XContext(mono=mono), xprobe.XProbe(mono=mono)
         self.x_entry = xentry.XEntry(cfg.run_dir, mono=mono, log=log)   # identifiant X du téléphone : mémoire seule
-        self.x_account_adapter = None   # tuile X mode compte (xaccount) : adaptateur INJECTÉ ; None = « non relié »
+        self.x_account_adapter, self.x_account_reason = xaccountlink.build(cfg, log, x_account_transport)   # X compte
         if self.remote is not None:
             self.remote.interceptor = self._remote_intercept
         self.boot_id = _boot_id(proc_root)

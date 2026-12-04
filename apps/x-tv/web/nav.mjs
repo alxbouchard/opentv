@@ -3,7 +3,7 @@
 import { KINDS } from './model.mjs';
 
 export function initialNav() {
-  return Object.freeze({ view: 'feed', zone: 'post', postId: null, action: 0, ctrl: 0, exitChoice: 0, back: null });
+  return Object.freeze({ view: 'feed', zone: 'post', postId: null, action: 0, ctrl: 0, exitChoice: 0, back: null, head: 0, menuChoice: 0 });
 }
 
 // Controls of a post, in → order, identical in the feed (action zone) and the detail.
@@ -36,9 +36,21 @@ export function syncNav(s, ids) {
 
 const out = (s, effect = null) => ({ s: Object.freeze(s), effect });
 
-// ctx: { screen: 'ready'|'loading'|'error'|'empty', ids: string[], hasMedia(id) }
+// ctx: { screen: 'ready'|'loading'|'error'|'empty', ids: string[], hasMedia(id), menu?: number }
+// `menu` (optional, host account menu): number of choices. When > 0, a second header control
+// (head = 1) sits right of « Actualiser » (and of « Réessayer » on a status screen); OK on it opens
+// the menu modal. Choice 0 always closes the menu; OK on another choice emits {type:'menu', choice}.
+// Reached with arrows and OK only (no Retour needed).
 export function reduce(s, key, ctx) {
   const same = { s, effect: null };
+  const menu = ctx.menu > 0 ? ctx.menu : 0;
+  if (s.view === 'menu') {
+    if (key === 'left') return out({ ...s, menuChoice: Math.max(0, s.menuChoice - 1) });
+    if (key === 'right') return out({ ...s, menuChoice: Math.min(Math.max(0, menu - 1), s.menuChoice + 1) });
+    if (key === 'back' || (key === 'ok' && s.menuChoice === 0)) return out({ ...s, view: s.back || 'feed', menuChoice: 0, back: null });
+    if (key === 'ok') return out({ ...s, view: s.back || 'feed', menuChoice: 0, back: null }, { type: 'menu', choice: s.menuChoice });
+    return same;
+  }
   if (s.view === 'exit') {
     if (key === 'left') return out({ ...s, exitChoice: 0 });
     if (key === 'right') return out({ ...s, exitChoice: 1 });
@@ -49,10 +61,15 @@ export function reduce(s, key, ctx) {
     return same;
   }
   const toExit = () => out({ ...s, view: 'exit', exitChoice: 0, back: s.view });
+  const toMenu = () => out({ ...s, view: 'menu', menuChoice: 0, back: s.view });
+  const head = menu ? s.head : 0;
 
   if (ctx.screen !== 'ready') {
     if (key === 'back') return toExit();
-    if (key === 'ok' && ctx.screen !== 'loading') return out({ ...s }, { type: 'reload' });
+    if (ctx.screen === 'loading') return same;
+    if (menu && key === 'right') return out({ ...s, head: 1 });
+    if (menu && key === 'left') return out({ ...s, head: 0 });
+    if (key === 'ok') return head ? toMenu() : out({ ...s }, { type: 'reload' });
     return same;
   }
 
@@ -71,14 +88,16 @@ export function reduce(s, key, ctx) {
 
   // feed
   if (s.zone === 'refresh') {
-    if (key === 'down' && ids.length) return out({ ...s, zone: 'post', postId: i >= 0 ? s.postId : ids[0] });
-    if (key === 'ok') return out({ ...s }, { type: 'reload' });
+    if (key === 'down' && ids.length) return out({ ...s, zone: 'post', postId: i >= 0 ? s.postId : ids[0], head: 0 });
+    if (menu && key === 'right') return out({ ...s, head: 1 });
+    if (menu && key === 'left') return out({ ...s, head: 0 });
+    if (key === 'ok') return head ? toMenu() : out({ ...s }, { type: 'reload' });
     if (key === 'back') return toExit();
     return same;
   }
   if (key === 'up') {
     if (i > 0) return out({ ...s, postId: ids[i - 1], zone: 'post', action: 0 });
-    return out({ ...s, zone: 'refresh', action: 0 });
+    return out({ ...s, zone: 'refresh', action: 0, head: 0 });
   }
   if (key === 'down') {
     if (i >= 0 && i < ids.length - 1) return out({ ...s, postId: ids[i + 1], zone: 'post', action: 0 });

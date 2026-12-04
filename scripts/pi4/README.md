@@ -2076,11 +2076,15 @@ chaque armement) :
 
 ### 6 sexies-h. Tuile X en mode compte (`OPENTV_X_ACCOUNT`, défaut 0, NON activée au salon)
 
-`OPENTV_X_ACCOUNT=1` (avec `OPENTV_X_TV=1`) fait ouvrir à la même tuile « X » le client X autonome d'OpenTV sur la route
-locale `/x-account/` au lieu de x.com ; « X · Essai » reste une démo distincte. Aucun compte n'est relié à ce jour :
-l'écran dit « aucun compte relié » et n'affiche rien (aucune démo). Retour arrière : `OPENTV_X_ACCOUNT=0` puis
-`sudo systemctl restart opentv.service` (profil et session x.com jamais touchés). Le Retour Samsung y quitte toujours X
-par la relance du kiosque (aucun pas en arrière dans le client). Contrats, tests et limites : [X-ACCOUNT.md](X-ACCOUNT.md).
+`OPENTV_X_ACCOUNT=1` (avec `OPENTV_X_TV=1`) fait ouvrir à la même tuile « X » l'application X d'OpenTV sur la route
+locale `/x-account/` au lieu de x.com ; « X · Essai » reste une démo distincte. Connexion sans clavier : **Connecter**
+→ QR local de l'URL officielle de X → approbation sur le téléphone → retour HTTPS de la boîte (ouvert seulement
+pendant la demande). Fil par l'API officielle **seulement** avec le budget privé d'Alex
+(`sudo -u opentv /opt/opentv/bin/opentv-pi x-account budget N|off`). **Annuler** et **Déconnecter le compte X** sont
+des boutons. Sans configuration du propriétaire (`/etc/opentv/x-account/`), l'écran dit « compte non configuré ».
+Retour arrière : `OPENTV_X_ACCOUNT=0` puis `sudo systemctl restart opentv.service` (profil et session x.com jamais
+touchés). Le Retour Samsung y quitte toujours X par la relance du kiosque. Prérequis exacts, contrats, tests et
+limites : [X-ACCOUNT.md](X-ACCOUNT.md).
 
 ## 7. Retour arrière
 

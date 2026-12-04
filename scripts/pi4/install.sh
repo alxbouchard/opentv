@@ -202,6 +202,12 @@ for u in index.html account.mjs account.css; do add "$HERE/ui/x-account/$u" "/op
 for u in app.mjs data.mjs media.mjs model.mjs nav.mjs styles.css; do
   add "$REPO/apps/x-tv/web/$u" "/opt/opentv/share/ui/x-account/$u" 644
 done
+# compte X officiel de la tuile X (mode compte, chargé seulement si /etc/opentv/x-account/x-account.json existe) :
+# OAuth PKCE + budget (apps/x-tv/account/x_account), adaptateur API v2 (apps/x-tv/provider/x_official) et passerelle
+# (apps/x-tv/gateway.py -> xtv_gateway.py), octets identiques ; ni tests, ni outils, ni hôte de développement
+for f in "$REPO"/apps/x-tv/account/x_account/*.py; do add "$f" "/opt/opentv/lib/x_account/$(basename "$f")" 644; done
+for f in "$REPO"/apps/x-tv/provider/x_official/*.py; do add "$f" "/opt/opentv/lib/x_official/$(basename "$f")" 644; done
+add "$REPO/apps/x-tv/gateway.py" /opt/opentv/lib/xtv_gateway.py 644
 # X TV Mode (0.7.7) : extension Chromium locale du kiosque (chargée par opentv-kiosk-browser, ID fixe autorisé par la
 # politique gérée ; OPENTV_X_TV=0 = jamais chargée). Fichiers root 0644, manifestés, retirés par uninstall.sh.
 for u in manifest.json background.js empty.js nav.js nav.css x.js x.css xsound.js tvkey.js qrcode.js xentry.js xremote.js; do

@@ -619,8 +619,11 @@ if [ -f "$MANIFEST" ]; then
   restore_backups ""   # restauration des fichiers d'origine (dans l'ordre des installations)
   act rm -f -- "$MANIFEST"
   act rm -rf -- "$(dest /opt/opentv/lib/opentv_pi/__pycache__)" "$(dest /opt/opentv/lib/foryou/__pycache__)" \
+    "$(dest /opt/opentv/lib/x_account/__pycache__)" "$(dest /opt/opentv/lib/x_official/__pycache__)" \
+    "$(dest /opt/opentv/lib/__pycache__)" \
     "$(dest /opt/opentv/lib/muse/musegadget/__pycache__)" "$(dest /opt/opentv/lib/muse/musegadget/noise/__pycache__)"
-  for d in /opt/opentv/lib/opentv_pi /opt/opentv/lib/foryou /opt/opentv/lib/muse/musegadget/noise \
+  for d in /opt/opentv/lib/opentv_pi /opt/opentv/lib/foryou /opt/opentv/lib/x_account /opt/opentv/lib/x_official \
+           /opt/opentv/lib/muse/musegadget/noise \
            /opt/opentv/lib/muse/musegadget /opt/opentv/lib/muse /opt/opentv/lib /opt/opentv/share/ui/x-account /opt/opentv/share/ui/x-trial/demo-media /opt/opentv/share/ui/x-trial /opt/opentv/share/ui /opt/opentv/share/x-tv-extension /opt/opentv/share/chromium-player-policy /opt/opentv/share \
            /opt/opentv/bin /opt/opentv; do
     if [ -d "$(dest "$d")" ]; then

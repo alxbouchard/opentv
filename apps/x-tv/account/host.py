@@ -19,12 +19,8 @@ Lancement réel (configuration propriétaire hors dépôt, voir README) :
 from __future__ import annotations
 
 import argparse
-import json
 import pathlib
 import sys
-import time
-from dataclasses import dataclass
-from typing import Callable, Optional
 
 _HERE = pathlib.Path(__file__).resolve().parent            # apps/x-tv/account
 for _p in (str(_HERE), str(_HERE.parent / "server")):
@@ -33,11 +29,10 @@ for _p in (str(_HERE), str(_HERE.parent / "server")):
 
 import devserver                                             # noqa: E402  (insère apps/x-tv et provider)
 from devserver import ACTION_PATH, Account, DevServer, Handler, _Reject, parse_action_body  # noqa: E402
-from x_account import (AccountManager, ApiBudget, BudgetedTransport, OAuthSettings, OAuthTransport,  # noqa: E402
-                       TokenStore, minimal_scopes)
+from x_account.assembly import (ACTION_REQUESTS, HostContext, compose, load_owner_config,  # noqa: E402,F401
+                                provider_config_for)
 from x_account.callback import CallbackListener, server_tls_context  # noqa: E402
-from x_account.securefile import read_private_path, require_outside_repo  # noqa: E402
-from x_official import ProviderConfig, UrllibTransport, XOfficialProvider  # noqa: E402
+from x_official import UrllibTransport  # noqa: E402
 
 ACCOUNT_PATH = "/api/x/account"
 CONNECT_PATH = ACCOUNT_PATH + "/connect"
@@ -45,63 +40,22 @@ CANCEL_PATH = ACCOUNT_PATH + "/cancel"
 DISCONNECT_PATH = ACCOUNT_PATH + "/disconnect"
 ACCOUNT_POSTS = (CONNECT_PATH, CANCEL_PATH, DISCONNECT_PATH)
 MAX_ACCOUNT_BODY = 64
-ACTION_REQUESTS = 2            # mutation + relecture indépendante
 
 
-def provider_config_for(scopes) -> ProviderConfig:
-    """Lectures d'état seulement si un scope de lecture a été demandé ; écriture Enregistrer seulement si
-    `bookmark.write` a été choisi par le propriétaire ; J'aime en écriture jamais (retiré du self-serve)."""
-    reads = bool({"like.read", "bookmark.read"} & set(scopes))
-    return ProviderConfig(state_max_pages=1 if reads else 0, enable_bookmark_write="bookmark.write" in scopes)
-
-
-@dataclass
-class HostContext:
-    manager: AccountManager
-    budget: ApiBudget
-    provider: XOfficialProvider
-    listener: Optional[CallbackListener]
-
-    def public_status(self) -> dict:
-        b = self.budget.status()
-        return {"account": self.manager.status(), "feed": "following",
-                "api": {k: b[k] for k in ("enabled", "reason", "limit", "used", "remaining")}}
-
-    def account_post(self, route: str):
-        if route == CONNECT_PATH:
-            r = self.manager.begin()
-            err = r.get("error")
-            if err in ("already_connected", "busy"):
-                return 409, {"error": err}
-            if err:
-                return 503, {"error": err}
-            return 200, {"state": "pending", "authorizeUrl": r["authorizeUrl"], "expiresIn": r["expiresIn"]}
-        if route == CANCEL_PATH:
-            self.manager.cancel()
-            return 200, {"account": self.manager.status()}
-        return 200, self.manager.disconnect()
-
-    def action_ready(self) -> bool:
-        if not self.manager.connected:
-            return False
-        b = self.budget.status()
-        if not b["enabled"] or b["remaining"] < ACTION_REQUESTS:
-            return False
-        return self.manager.ensure_fresh()
-
-
-def compose(settings: OAuthSettings, *, state_dir, api_transport, oauth_transport,
-            listener: Optional[CallbackListener], provider_config: Optional[ProviderConfig] = None,
-            monotonic: Callable[[], float] = time.monotonic, wallclock: Callable[[], float] = time.time) -> HostContext:
-    store = TokenStore(state_dir)
-    budget = ApiBudget(store.dir, wallclock=wallclock)
-    manager = AccountManager(settings, store, OAuthTransport(oauth_transport), monotonic=monotonic,
-                             wallclock=wallclock, listener=listener)
-    if listener is not None:
-        listener.attach(manager)
-    provider = XOfficialProvider(BudgetedTransport(api_transport, budget), manager.token_source,
-                                 provider_config or provider_config_for(settings.scopes))
-    return HostContext(manager, budget, provider, listener)
+def account_post(ctx: HostContext, route: str):
+    """Routes POST du compte -> (code HTTP, corps). Jamais de jeton, de code ni de verifier dans le corps."""
+    if route == CONNECT_PATH:
+        r = ctx.manager.begin()
+        err = r.get("error")
+        if err in ("already_connected", "busy"):
+            return 409, {"error": err}
+        if err:
+            return 503, {"error": err}
+        return 200, {"state": "pending", "authorizeUrl": r["authorizeUrl"], "expiresIn": r["expiresIn"]}
+    if route == CANCEL_PATH:
+        ctx.manager.cancel()
+        return 200, {"account": ctx.manager.status()}
+    return 200, ctx.manager.disconnect()
 
 
 class AccountHandler(Handler):
@@ -142,7 +96,7 @@ class AccountHandler(Handler):
             host = self._guard_common()
             self._guard_api(host, write=True)
             self._empty_json_body()
-            code, body = self.server.host_ctx.account_post(route)
+            code, body = account_post(self.server.host_ctx, route)
             return self._json(code, body)
         if route == ACTION_PATH:
             host = self._guard_common()
@@ -174,35 +128,6 @@ def build_account_host(ctx: HostContext, *, host: str = "127.0.0.1", port: int =
 
 
 # ---------------------------------------------------------------------------------------------------- CLI réelle
-_CONFIG_KEYS = {"version", "client_id", "client_secret_file", "redirect_uri", "callback_bind", "callback_port",
-                "tls_cert_file", "tls_key_file", "state_dir", "features", "pending_ttl_s"}
-_FEATURES = {"offline_access", "like_read", "bookmark_read", "bookmark_write"}
-
-
-def load_owner_config(path) -> dict:
-    """Configuration du propriétaire : fichier 0600 hors dépôt, clés strictes, chemins absolus hors dépôt."""
-    raw = read_private_path(pathlib.Path(path), 16 * 1024)
-    cfg = json.loads(raw.decode("utf-8"), object_pairs_hook=devserver._no_dupes)
-    if not isinstance(cfg, dict) or set(cfg) - _CONFIG_KEYS or cfg.get("version") != 1:
-        raise ValueError("configuration : clés inconnues ou version != 1")
-    feats = cfg.get("features", {})
-    if not isinstance(feats, dict) or set(feats) - _FEATURES or not all(type(v) is bool for v in feats.values()):
-        raise ValueError("configuration : features invalides")
-    secret = None
-    if cfg.get("client_secret_file") is not None:
-        secret = read_private_path(pathlib.Path(cfg["client_secret_file"]), 1024).decode("utf-8").strip()
-    settings = OAuthSettings(client_id=cfg["client_id"], redirect_uri=cfg["redirect_uri"],
-                             scopes=minimal_scopes(**feats), client_secret=secret,
-                             pending_ttl_s=float(cfg.get("pending_ttl_s", 600)))
-    for k in ("tls_cert_file", "tls_key_file", "state_dir"):
-        require_outside_repo(pathlib.Path(cfg[k]))
-    port = cfg["callback_port"]
-    if type(port) is not int or not (1 <= port <= 65535):
-        raise ValueError("configuration : callback_port invalide")
-    return {"settings": settings, "callback_bind": cfg["callback_bind"], "callback_port": port,
-            "tls_cert_file": cfg["tls_cert_file"], "tls_key_file": cfg["tls_key_file"], "state_dir": cfg["state_dir"]}
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Hôte compte X d'OpenTV (boucle locale + callback HTTPS).")
     ap.add_argument("--config", required=True, help="configuration propriétaire (0600, hors dépôt)")

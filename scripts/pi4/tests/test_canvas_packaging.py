@@ -355,6 +355,10 @@ def copy_repo(dst):
     # démo « X · Essai » livrée depuis apps/x-tv/web (install.sh l'exige depuis 4e4fe0c)
     shutil.copytree(os.path.join(ROOT, "apps/x-tv/web"), os.path.join(dst, "apps/x-tv/web"),
                     ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
+    # compte X de la tuile X (mode compte) : x_account, x_official et la passerelle, livrés tels quels
+    for rel in ("apps/x-tv/account/x_account", "apps/x-tv/provider/x_official"):
+        shutil.copytree(os.path.join(ROOT, rel), os.path.join(dst, rel), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(os.path.join(ROOT, "apps/x-tv/gateway.py"), os.path.join(dst, "apps/x-tv/gateway.py"))
     return os.path.join(dst, "scripts/pi4/install.sh")
 
 

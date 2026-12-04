@@ -157,6 +157,45 @@ test('nav: status screens only retry or exit', () => {
   assert.equal(reduce(s, 'back', { screen: 'loading', ids: [], hasMedia: () => false }).s.view, 'exit');
 });
 
+test('nav: host menu (account) is reached with ↑ → OK only; choice 0 closes; others emit once', () => {
+  const c = { ...ctx(['a', 'b']), menu: 3 };
+  let s = syncNav(initialNav(), c.ids);
+  let r = press(s, ['down', 'up', 'up'], c);
+  assert.equal(r.s.zone, 'refresh');
+  assert.equal(r.s.head, 0);
+  r = press(r.s, ['right', 'right'], c); // stays on the menu control
+  assert.equal(r.s.head, 1);
+  r = press(r.s, ['ok'], c);
+  assert.equal(r.s.view, 'menu');
+  assert.equal(r.s.menuChoice, 0);
+  assert.equal(r.fx.length, 0);
+  r = press(r.s, ['ok'], c); // « Revenir au fil »: closes, no effect
+  assert.deepEqual([r.s.view, r.fx.length], ['feed', 0]);
+  r = press(r.s, ['ok', 'right', 'right', 'right', 'ok'], c); // menu still selected in the header
+  assert.deepEqual(r.fx, [{ type: 'menu', choice: 2 }]);
+  assert.equal(r.s.view, 'feed');
+  r = press(r.s, ['ok', 'right', 'back'], c); // Retour closes without choosing
+  assert.deepEqual([r.s.view, r.fx.length], ['feed', 0]);
+  r = press(r.s, ['left', 'ok'], c); // ← back to « Actualiser »
+  assert.deepEqual(r.fx, [{ type: 'reload' }]);
+  r = press(r.s, ['right', 'down', 'up'], c); // leaving the header resets to « Actualiser »
+  assert.equal(r.s.head, 0);
+  // status screen: → reaches the menu next to « Réessayer »; loading ignores it
+  const e = { screen: 'error', ids: [], hasMedia: () => false, menu: 3 };
+  r = press(initialNav(), ['right', 'ok', 'right', 'ok'], e);
+  assert.deepEqual(r.fx, [{ type: 'menu', choice: 1 }]);
+  r = press(initialNav(), ['right', 'ok'], { ...e, screen: 'loading' });
+  assert.deepEqual([r.s.view, r.fx.length], ['feed', 0]);
+});
+
+test('nav: without a host menu, → in the header and on status screens does nothing', () => {
+  const c = ctx(['a']);
+  const r = press(syncNav(initialNav(), c.ids), ['up', 'right', 'ok'], c);
+  assert.deepEqual([r.s.head, r.fx], [0, [{ type: 'reload' }]]);
+  const e = press(initialNav(), ['right', 'ok'], { screen: 'error', ids: [], hasMedia: () => false });
+  assert.deepEqual(e.fx, [{ type: 'reload' }]);
+});
+
 test('keyOf maps Samsung Return', () => {
   assert.equal(keyOf({ key: 'Unidentified', keyCode: 10009 }), 'back');
   assert.equal(keyOf({ key: 'Escape' }), 'back');

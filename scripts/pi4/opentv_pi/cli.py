@@ -822,6 +822,13 @@ def cmd_manifest(a):
     return _out(rep, 0 if rep["ok"] else 1)
 
 
+def cmd_x_account(a):
+    """Compte X de la tuile X (mode compte) : état sans secret, ou budget API du propriétaire (à lancer en opentv)."""
+    from . import xaccountlink
+    rep, code = xaccountlink.cli(config.Config.load(a.env), a.action, a.value)
+    return _out(rep, code)
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="opentv-pi", description="OpenTV Raspberry Pi 4 (%s)" % VERSION)
     p.add_argument("--env", default=config.ENV_FILE, help="fichier env (lu, jamais exécuté)")
@@ -936,6 +943,9 @@ def build_parser():
     mu.add_argument("--env", default=argparse.SUPPRESS, help="fichier env (défaut : celui de opentv-pi --env)")
     sub.add_parser("muse-setup-helper", help="(root, opentv-muse-setup.service) connexion de Muse depuis la TV : "
                                              "consomme les jobs pair|cancel|unpair du service (champs fixes)")
+    xa = sub.add_parser("x-account", help="compte X de la tuile X : status | budget N|off (sudo -u opentv)")
+    xa.add_argument("action", choices=("status", "budget"))
+    xa.add_argument("value", nargs="?", help="budget : requêtes API par jour UTC (1..1000) ou off")
     ma = sub.add_parser("manifest", help="vérifie le manifeste SHA-256")
     ma.add_argument("action", choices=("verify",))
     ma.add_argument("--root", default="/")
@@ -954,4 +964,4 @@ def main(argv):
             "cec-bootstrap": cmd_cec_bootstrap, "cec-return-monitor": cmd_cec_return_monitor,
             "cec-follower": cmd_cec_follower,
             "catalogue": cmd_catalogue, "manifest": cmd_manifest,
-            "muse": cmd_muse, "muse-setup-helper": cmd_muse_setup_helper}[a.cmd](a)
+            "muse": cmd_muse, "muse-setup-helper": cmd_muse_setup_helper, "x-account": cmd_x_account}[a.cmd](a)
