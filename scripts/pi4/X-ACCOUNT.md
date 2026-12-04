@@ -4,7 +4,8 @@
 l'application X d'OpenTV (`/x-account/`) quand `OPENTV_X_ACCOUNT=1`. Elle se connecte au compte d'Alex par
 l'autorisation **officielle** de X approuvée sur le téléphone (OAuth 2.0 PKCE), sans clavier ni mot de passe sur la
 télé, puis lit le fil « Abonnements » par l'API officielle. La lecture ne démarre qu'avec un budget privé
-explicitement autorisé par Alex. Rien n'a été fait avec un vrai compte X, une vraie app X ou de l'argent réel.
+explicitement autorisé par Alex (un nombre de requêtes par jour UTC, pas un montant d'argent). Rien n'a été fait avec
+un vrai compte X, une vraie app X ou de l'argent réel.
 
 ## Parcours à la télécommande (flèches + OK seulement)
 
@@ -22,9 +23,11 @@ explicitement autorisé par Alex. Rien n'a été fait avec un vrai compte X, une
 5. **Budget autorisé** : le fil réel s'affiche (même client que « X · Essai » : ↑↓ sélection avec son, → contrôles,
    OK détail). J'aime/Signet restent **barrés** (aucune écriture consentie par défaut).
 6. **Compte X** : ↑ jusqu'à « ⟳ Actualiser le fil », → **Compte X**, OK : Revenir au fil · Déconnecter le compte X ·
-   Quitter X. **Déconnecter** demande une confirmation (**Annuler** au focus) puis efface les jetons de la boîte et
-   les révoque chez X. Si X ne confirme pas, l'écran dit de retirer OpenTV dans x.com › Paramètres › Applications
-   connectées.
+   Quitter X. **Déconnecter** demande une confirmation (**Annuler** au focus), puis supprime d'abord le fichier de
+   jetons de la boîte et demande ensuite la révocation à X. Le service garde sa copie en mémoire seulement le temps
+   de cette révocation, puis l'abandonne : le ramasse-miettes de Python la libère, aucun effacement de la mémoire ni
+   du disque n'est prouvé (suppression du fichier, pas réécriture). Si X ne confirme pas, l'écran dit de retirer
+   OpenTV dans x.com › Paramètres › Applications connectées.
 
 États lisibles, aucune facturation par OpenTV et aucun nouvel essai automatique :
 
@@ -33,7 +36,7 @@ explicitement autorisé par Alex. Rien n'a été fait avec un vrai compte X, une
 | QR annulé / expiré / refusé sur le téléphone / échec | raison + **Connecter** | 0 |
 | retour HTTPS impossible (IP changée, port pris) | « n'a pas pu s'ouvrir… rien n'a été envoyé » | 0 |
 | relié, pas de `x-api-budget.json` | budget à zéro (étape 4) | 0 |
-| plafond quotidien atteint | « Rien n'est envoyé à X avant minuit UTC » | 0 |
+| plafond quotidien de requêtes OpenTV atteint | « Rien n'est envoyé à X avant minuit UTC » | 0 |
 | X : 402 / `usage-capped` (crédits, plafond de dépense) | « crédits d'API épuisés ou plafond de dépense… » | 1 refusée |
 | X : 429 | « X limite temporairement les lectures » | 1 refusée |
 | X : 403 / 401 | droits insuffisants / « déconnecte puis reconnecte » | 1 refusée |
@@ -49,14 +52,19 @@ requêtes bloquées ») : à confirmer au premier refus réel.
   liste fermée de clés. L'URL d'autorisation n'est rendue que si elle commence par l'URL officielle de X. Le journal
   du service ne contient que des opérations (`connect`/`cancel`/`disconnect`, issue), jamais d'URL.
 - Exposition LAN : **un seul** port, HTTPS (TLS ≥ 1.2, certificat du nom), lié à l'IP LAN précise configurée et ouvert
-  seulement entre « Connecter » et la fin de la demande : consommée, annulée, expirée (10 min) ou **abandonnée**
-  (la télé n'affiche plus le QR depuis 15 s, p. ex. après un Retour physique). Il n'accepte que le
+  seulement entre « Connecter » et la fin de la demande : consommée, annulée (bouton **Annuler** ou Retour court
+  accusé, voir plus bas), expirée (10 min) ou **abandonnée** (la page n'a plus interrogé le service depuis 15 s :
+  page figée, ou kiosque relancé par le filet du Retour faute d'accusé). Il n'accepte que le
   chemin exact, le `Host` exact et une source privée. Aucun autre service n'est exposé. Le compte n'est jamais lisible
   depuis le LAN.
 - Fichiers : configuration et secrets dans `/etc/opentv/x-account/` (dossier root:opentv 0750, fichiers opentv 0600).
   L'état privé (jetons, budget, compteur) est dans `/var/lib/opentv/x-account/` (opentv 0700). Ces deux dossiers sont
   créés par `tmpfiles`. Le service refuse tout fichier mal protégé, d'un autre propriétaire, lié symboliquement ou
-  dans un dépôt Git (`config_refused`, aucun port). Le kiosque (`opentv-kiosk`) ne peut lire aucun de ces fichiers. Le
+  dans un dépôt Git (`config_refused`, aucun port). Le kiosque (`opentv-kiosk`) ne peut lire aucun de ces fichiers.
+  Parmi les unités qui tournent sous l'UID `opentv`, seul `opentv.service` les atteint : `opentv-catalogue-refresh`,
+  `opentv-catalogue-ratings`, `opentv-catalogue-ratings-retry`, `opentv-cec`, `opentv-cec-announce`,
+  `opentv-cec-follower` et `opentv-cec-return` masquent les deux dossiers (`InaccessiblePaths=-…`, optionnels).
+  Les unités root ne les masquent pas (root les lit de toute façon). Le
   profil Chromium du kiosque n'est **ni lu ni modifié** : aucun cookie, aucun stockage, aucune navigation vers x.com.
 - Pas de second compte : « Connecter » n'existe que déconnecté, et le service refuse une 2e demande (409).
 
@@ -96,20 +104,35 @@ politique** n'est fait. Mesure sur Chromium 156 Debian, pas sur le Chromium de l
    ```
 
    Vérifier sans réseau : `sudo -u opentv /opt/opentv/bin/opentv-pi x-account status` → `"configured": true`.
+   La commande, lancée en `opentv`, ne peut pas lire `/etc/opentv/opentv.env` (root 0640). Elle prend donc le chemin par
+   défaut ci-dessus. Si `OPENTV_X_ACCOUNT_CONFIG` y désigne un autre fichier, ajouter
+   `--config <même chemin absolu>` à **chaque** commande `x-account` (`status`, `budget`). Seul le chemin est
+   affiché, jamais le contenu ni un secret.
 4. **Activer la tuile** : `OPENTV_X_ACCOUNT=1` (avec `OPENTV_X_TV=1`) dans `/etc/opentv/opentv.env`, puis
    `sudo systemctl restart opentv.service`. Ensuite, sur la télé : tuile X → Connecter → scanner → accepter.
 5. **Budget (seulement si Alex accepte la dépense)** : crédits et **plafond de dépense** dans la console X, puis
    `sudo -u opentv /opt/opentv/bin/opentv-pi x-account budget 50` (requêtes par jour UTC, 1 à 1000).
    `… x-account budget off` coupe aussitôt toute lecture. Un fil sans écriture coûte au moins 2 requêtes
-   (`users/me` + fil). Le coût réel se lit dans la console après le premier appel (voir
-   `apps/x-tv/provider/RAPPORT.md`).
+   (`users/me` + fil). Ce budget OpenTV compte des **requêtes**, jamais des dollars : OpenTV ne connaît ni le prix
+   d'une requête ni le solde de crédits. Seul le plafond de dépense de la console X borne l'argent. Le coût réel se
+   lit dans la console après le premier appel (voir `apps/x-tv/provider/RAPPORT.md`).
 6. Optionnel : `"like_read": true, "bookmark_read": true` (état J'aime/Signet, lectures en plus) et
    `"bookmark_write": true` (Signet en écriture, consentement + dépense). J'aime en écriture : jamais (retiré du
    self-serve par X).
 
 Retour arrière : `OPENTV_X_ACCOUNT=0` puis redémarrer `opentv.service`. La tuile rouvre x.com avec la session
-intacte. Pour oublier le compte : « Déconnecter le compte X » sur la télé, ou supprimer
-`/var/lib/opentv/x-account/x-oauth-tokens.json` puis révoquer dans x.com.
+intacte. Le service ne charge alors plus le compte, mais les fichiers restent et OpenTV reste autorisé chez X.
+Pour oublier le compte : « Déconnecter le compte X » sur la télé (fichier supprimé, puis révocation demandée à X).
+Sans la télé : arrêter d'abord `opentv.service`. Sinon il garde en mémoire les jetons déjà chargés, peut encore les
+utiliser et réécrire le fichier lors d'un rafraîchissement. Supprimer ensuite
+`/var/lib/opentv/x-account/x-oauth-tokens.json`, relancer le service, puis révoquer OpenTV dans x.com › Paramètres ›
+Applications connectées.
+
+Désinstallation : `uninstall.sh` ne contacte jamais X et ne révoque rien. Sans `--purge`, `/etc/opentv/x-account/`
+(configuration, secret client, certificat) et `/var/lib/opentv/x-account/` (jetons OAuth, budget, compteur) sont
+**conservés**, inactifs. Avec `--purge`, ils sont supprimés avec `/etc/opentv` et `/var/lib/opentv`. L'autorisation
+reste pourtant valide chez X tant qu'elle n'est pas révoquée. Pour la retirer : « Déconnecter le compte X » **avant**
+de désinstaller, ou x.com › Paramètres › Applications connectées.
 
 ## Contrats
 

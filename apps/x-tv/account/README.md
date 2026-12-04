@@ -17,7 +17,7 @@ Sources (docs.x.com, lues le 2026-12-03) : `fundamentals/authentication/oauth-2-
 | Code d’autorisation valable **30 s** | Échange immédiat dans le callback, une seule tentative. |
 | Jeton d’accès 2 h ; `offline.access` ⇒ refresh token | `offline.access` demandé par défaut (sinon un QR toutes les 2 h) ; désactivable. |
 | Client confidentiel (Web App) : en-tête `Basic` ; client public (Native App) : `client_id` dans le corps | Les deux sont pris en charge ; secret lu dans un fichier 0600 hors dépôt. |
-| Révocation `POST /2/oauth2/revoke` ; l’utilisateur peut aussi révoquer dans `x.com/settings/connected_apps` | « Déconnecter » efface d’abord le fichier local, puis révoque. |
+| Révocation `POST /2/oauth2/revoke` ; l’utilisateur peut aussi révoquer dans `x.com/settings/connected_apps` | « Déconnecter » supprime d’abord le fichier local, puis révoque ; la copie en mémoire n’est gardée que pour la révocation, puis abandonnée (ramasse-miettes, aucun effacement prouvé). |
 
 ## Parcours
 

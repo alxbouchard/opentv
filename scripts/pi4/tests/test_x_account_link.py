@@ -377,6 +377,89 @@ class TestCli(Base):
         self.assertEqual(xaccountlink.cli(cfg, "budget", "off")[0]["api"]["enabled"], False)
         self.assertEqual(self.o.x.log, [])                            # aucun réseau
 
+    def test_custom_config_path_is_an_explicit_argument(self):
+        """Chemin personnalisé (OPENTV_X_ACCOUNT_CONFIG du service, illisible en opentv dans opentv.env root 0640) :
+        `--config` le désigne, sans fichier env ni variable d'environnement ; seul le chemin apparaît, jamais un secret."""
+        import contextlib
+        import io
+        from unittest import mock
+        from opentv_pi import cli
+        absent = os.path.join(tmp(self), "absent.env")
+
+        def run(*argv):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(out):
+                code = cli.main(["--env", absent, "x-account"] + list(argv))
+            return code, json.loads(out.getvalue())
+        code, rep = run("status")                                   # sans --config : défaut, pas le chemin d'Alex
+        self.assertEqual((code, rep["configured"], rep["config"]), (1, False, "/etc/opentv/x-account/x-account.json"))
+        code, rep = run("status", "--config", self.o.config)
+        self.assertEqual((code, rep["configured"], rep["account"]["state"]), (0, True, "disconnected"))
+        code, rep = run("budget", "7", "--config", self.o.config)
+        self.assertEqual((code, rep["api"]["limit"]), (0, 7))
+        self.assertEqual(run("status", "--config", "x-account.json")[0], 2)   # relatif : refusé, rien chargé
+        self.assertEqual(self.o.x.log, [])                                        # aucun réseau
+        self.assert_no_secret(rep)
+
+
+X_ACCOUNT_DIRS = ("/etc/opentv/x-account", "/var/lib/opentv/x-account")
+# unités livrées sous l'UID opentv (ou son groupe), énumérées ici : une nouvelle unité doit être ajoutée exprès
+OPENTV_UID_UNITS = {"opentv.service", "opentv-catalogue-refresh.service", "opentv-catalogue-ratings.service",
+                    "opentv-catalogue-ratings-retry.service", "opentv-cec.service", "opentv-cec-announce.service",
+                    "opentv-cec-follower.service", "opentv-cec-return.service"}
+
+
+def x_account_isolation(test, unit_dir):
+    """Seul opentv.service atteint la configuration et l'état du compte X ; toute autre unité qui tourne en opentv
+    (utilisateur, groupe ou groupe supplémentaire) masque les DEUX dossiers, en masque optionnel « - »."""
+    import re
+    vals = lambda text, k: " ".join(re.findall(r"^%s=(.+)$" % k, text, re.M)).split()   # noqa: E731
+    covers = lambda paths, t: any(t == p or t.startswith(p.rstrip("/") + "/") for p in paths)   # noqa: E731
+    seen = set()
+    for name in sorted(n for n in os.listdir(unit_dir) if n.endswith(".service")):
+        with open(os.path.join(unit_dir, name), encoding="utf-8") as f:
+            code = re.sub(r"^#.*$", "", f.read(), flags=re.M)
+        if "opentv" not in vals(code, "User") + vals(code, "Group") + vals(code, "SupplementaryGroups"):
+            continue
+        seen.add(name)
+        inacc = vals(code, "InaccessiblePaths")
+        test.assertTrue(all(p.startswith("-/") for p in inacc), (name, inacc))   # absent : jamais d'échec de montage
+        for d in X_ACCOUNT_DIRS:
+            if name == "opentv.service":   # le service principal garde l'accès (lecture config, écriture état)
+                test.assertFalse(covers([p[1:] for p in inacc], d), (name, d))
+            else:
+                test.assertIn("-" + d, inacc, name)
+        test.assertNotRegex(" ".join(inacc), r"x-account/", name)          # le dossier, jamais un fichier
+    test.assertEqual(seen, OPENTV_UID_UNITS)
+
+
+class TestUnitIsolation(unittest.TestCase):
+    def test_only_the_main_service_reaches_x_account_files(self):
+        x_account_isolation(self, os.path.join(PI4, "systemd"))
+        with open(os.path.join(PI4, "systemd", "opentv.service"), encoding="utf-8") as f:
+            main = f.read()
+        self.assertIn("ReadWritePaths=/var/lib/opentv ", main)                     # état du compte X : écrit
+        with open(os.path.join(PI4, "system", "tmpfiles-opentv.conf"), encoding="utf-8") as f:
+            tmpf = f.read()
+        for line in ("d /etc/opentv/x-account 0750 root opentv -", "d /var/lib/opentv/x-account 0700 opentv opentv -"):
+            self.assertIn(line, tmpf)                                               # toujours présents : masque actif
+        from opentv_pi import config
+        self.assertEqual(os.path.dirname(config.Config({}).x_account_config), X_ACCOUNT_DIRS[0])
+
+    def test_installed_units_keep_the_isolation(self):
+        root = tempfile.mkdtemp(prefix="otvxunits", dir="/tmp")
+        self.addCleanup(shutil.rmtree, root, True)
+        env = dict(os.environ, LC_ALL="C")
+        env.pop("OPENTV_ROOT", None)
+        p = subprocess.run(["bash", os.path.join(PI4, "install.sh"), "--root", root, "--skip-preflight"],
+                           capture_output=True, timeout=180, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr.decode()[-2000:])
+        installed = os.path.join(root, "etc/systemd/system")
+        for name in OPENTV_UID_UNITS:   # octets livrés = octets du dépôt
+            with open(os.path.join(PI4, "systemd", name), "rb") as a, open(os.path.join(installed, name), "rb") as b:
+                self.assertEqual(a.read(), b.read(), name)
+        x_account_isolation(self, installed)
+
 
 def _cv2():
     try:

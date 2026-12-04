@@ -43,6 +43,9 @@ ProtectSystem=strict
 InaccessiblePaths=-/etc/opentv/tmdb
 # ambiance OpenTV Canvas (scene + historique) : reservee a opentv.service (dossier toujours present : tmpfiles)
 InaccessiblePaths=-/var/lib/opentv/canvas
+# compte X de la tuile X (mode compte) : configuration du proprietaire, jetons OAuth et budget API, reserves a
+# opentv.service (dossiers toujours presents : tmpfiles ; le DOSSIER est masque, jamais un fichier)
+InaccessiblePaths=-/etc/opentv/x-account -/var/lib/opentv/x-account
 ProtectHome=yes
 PrivateTmp=yes
 PrivateNetwork=yes

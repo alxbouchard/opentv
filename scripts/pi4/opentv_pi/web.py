@@ -251,6 +251,20 @@ class _Base(http.server.BaseHTTPRequestHandler):
             return self.app.cfg.qrcode_js
         return os.path.join(self.app.cfg.share_dir, name)
 
+    def _peer_host_ok(self):
+        """Serveurs du téléphone (assistants, Muse, télécommande) : pair accepté par le serveur, puis Host exact parmi
+        self._hosts(srv) (port réel compris) ; origine attendue = http://<Host>."""
+        srv = self.server
+        if not srv.peer_ok(self.client_address[0]):
+            self.send(403, "interdit", "text/plain; charset=utf-8")
+            return False
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in self._hosts(srv):
+            self.send(421, "hôte refusé", "text/plain; charset=utf-8")
+            return False
+        self.origin = "http://" + host
+        return True
+
     def send_static(self, name, types):
         if name not in types:
             return self.send(404, "introuvable", "text/plain; charset=utf-8")
@@ -1018,17 +1032,8 @@ class AgentsHandler(_Base):
     csp = AGENTS_CSP
     referrer_policy = "same-origin"
 
-    def _peer_host_ok(self):
-        srv = self.server
-        if not srv.peer_ok(self.client_address[0]):
-            self.send(403, "interdit", "text/plain; charset=utf-8")
-            return False
-        host = (self.headers.get("Host") or "").strip().lower()
-        if host != "%s:%d" % (srv.lan_ip, srv.server_address[1]):
-            self.send(421, "hôte refusé", "text/plain; charset=utf-8")
-            return False
-        self.origin = "http://" + host
-        return True
+    def _hosts(self, srv):   # adresse LAN liée avec le port réel, seulement
+        return ("%s:%d" % (srv.lan_ip, srv.server_address[1]),)
 
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
@@ -1120,17 +1125,8 @@ class MuseHandler(_Base):
     csp = MUSE_CSP
     referrer_policy = "no-referrer"
 
-    def _peer_host_ok(self):
-        srv = self.server
-        if not srv.peer_ok(self.client_address[0]):
-            self.send(403, "interdit", "text/plain; charset=utf-8")
-            return False
-        host = (self.headers.get("Host") or "").strip().lower()
-        if host not in self.app.muse_hosts(srv.server_address[1]):   # nom mDNS exact seulement, jamais l'IP
-            self.send(421, "hôte refusé", "text/plain; charset=utf-8")
-            return False
-        self.origin = "http://" + host
-        return True
+    def _hosts(self, srv):   # nom mDNS exact seulement, jamais l'IP
+        return self.app.muse_hosts(srv.server_address[1])
 
     def _query(self, u):
         try:
@@ -1295,17 +1291,8 @@ class RemoteHandler(_Base):
     csp = REMOTE_CSP
     referrer_policy = "same-origin"
 
-    def _peer_host_ok(self):
-        srv = self.server
-        if not srv.peer_ok(self.client_address[0]):
-            self.send(403, "interdit", "text/plain; charset=utf-8")
-            return False
-        host = (self.headers.get("Host") or "").strip().lower()
-        if host not in self.app.remote_hosts(srv.lan_ip, srv.server_address[1]):
-            self.send(421, "hôte refusé", "text/plain; charset=utf-8")
-            return False
-        self.origin = "http://" + host
-        return True
+    def _hosts(self, srv):
+        return self.app.remote_hosts(srv.lan_ip, srv.server_address[1])
 
     def _guard(self):
         if not self._peer_host_ok():

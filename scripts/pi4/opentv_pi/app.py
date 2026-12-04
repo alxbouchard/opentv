@@ -225,9 +225,7 @@ class App:
         self.apply = None             # {"job", "deadline"} : wifi-apply en cours, échéance monotone persistée
         self.phase, self.phase_msg = "waiting", None
         self.message = None
-        self.lan_port_actual = None
-        self.remote_port_actual = None
-        self.remote_ip_actual = None
+        self.lan_port_actual = self.remote_port_actual = self.remote_ip_actual = None
         # télécommande sur téléphone : repli immédiat de la télécommande CEC (état : empreintes seulement, 0600)
         rkw = {"synced": clock_synced} if clock_synced is not None else {}
         self.remote = phoneremote.PhoneRemote(cfg.remote_file, mono=mono, log=log, **rkw) if cfg.remote_enabled \

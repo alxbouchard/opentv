@@ -825,7 +825,12 @@ def cmd_manifest(a):
 def cmd_x_account(a):
     """Compte X de la tuile X (mode compte) : état sans secret, ou budget API du propriétaire (à lancer en opentv)."""
     from . import xaccountlink
-    rep, code = xaccountlink.cli(config.Config.load(a.env), a.action, a.value)
+    cfg = config.Config.load(a.env)   # opentv.env (root 0640) illisible en opentv : défauts, sauf --config explicite
+    if a.config is not None:   # chemin du fichier de configuration du propriétaire, jamais son contenu
+        if not os.path.isabs(a.config):
+            return _out({"ok": False, "error": "--config : chemin absolu exigé"}, 2)
+        cfg.x_account_config = a.config
+    rep, code = xaccountlink.cli(cfg, a.action, a.value)
     return _out(rep, code)
 
 
@@ -946,6 +951,7 @@ def build_parser():
     xa = sub.add_parser("x-account", help="compte X de la tuile X : status | budget N|off (sudo -u opentv)")
     xa.add_argument("action", choices=("status", "budget"))
     xa.add_argument("value", nargs="?", help="budget : requêtes API par jour UTC (1..1000) ou off")
+    xa.add_argument("--config", default=None, help="x-account.json hors défaut (= OPENTV_X_ACCOUNT_CONFIG du service)")
     ma = sub.add_parser("manifest", help="vérifie le manifeste SHA-256")
     ma.add_argument("action", choices=("verify",))
     ma.add_argument("--root", default="/")

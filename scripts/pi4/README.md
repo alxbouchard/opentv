@@ -2080,11 +2080,13 @@ chaque armement) :
 locale `/x-account/` au lieu de x.com ; « X · Essai » reste une démo distincte. Connexion sans clavier : **Connecter**
 → QR local de l'URL officielle de X → approbation sur le téléphone → retour HTTPS de la boîte (ouvert seulement
 pendant la demande). Fil par l'API officielle **seulement** avec le budget privé d'Alex
-(`sudo -u opentv /opt/opentv/bin/opentv-pi x-account budget N|off`). **Annuler** et **Déconnecter le compte X** sont
+(`sudo -u opentv /opt/opentv/bin/opentv-pi x-account budget N|off` : N requêtes par jour UTC, pas un montant ; le
+plafond en argent se règle dans la console X). **Annuler** et **Déconnecter le compte X** sont
 des boutons. Sans configuration du propriétaire (`/etc/opentv/x-account/`), l'écran dit « compte non configuré ».
 Retour arrière : `OPENTV_X_ACCOUNT=0` puis `sudo systemctl restart opentv.service` (profil et session x.com jamais
-touchés). Le Retour Samsung y quitte toujours X par la relance du kiosque. Prérequis exacts, contrats, tests et
-limites : [X-ACCOUNT.md](X-ACCOUNT.md).
+touchés). Retour Samsung court : relayé à la page et traité dans X (détail → fil, QR → Annuler…) ; la relance du
+kiosque n'est que le secours sans accusé ; Retour tenu : OpenTV. Désinstallation : compte X conservé sans `--purge`,
+supprimé avec, jamais révoqué chez X. Prérequis exacts, contrats, tests et limites : [X-ACCOUNT.md](X-ACCOUNT.md).
 
 ## 7. Retour arrière
 
