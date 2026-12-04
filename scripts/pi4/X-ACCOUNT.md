@@ -61,11 +61,17 @@ requêtes bloquées ») : à confirmer au premier refus réel.
   L'état privé (jetons, budget, compteur) est dans `/var/lib/opentv/x-account/` (opentv 0700). Ces deux dossiers sont
   créés par `tmpfiles`. Le service refuse tout fichier mal protégé, d'un autre propriétaire, lié symboliquement ou
   dans un dépôt Git (`config_refused`, aucun port). Le kiosque (`opentv-kiosk`) ne peut lire aucun de ces fichiers.
-  Parmi les unités qui tournent sous l'UID `opentv`, seul `opentv.service` les atteint : `opentv-catalogue-refresh`,
-  `opentv-catalogue-ratings`, `opentv-catalogue-ratings-retry`, `opentv-cec`, `opentv-cec-announce`,
-  `opentv-cec-follower` et `opentv-cec-return` masquent les deux dossiers (`InaccessiblePaths=-…`, optionnels).
-  Les unités root ne les masquent pas (root les lit de toute façon). Le
-  profil Chromium du kiosque n'est **ni lu ni modifié** : aucun cookie, aucun stockage, aucune navigation vers x.com.
+  Parmi les unités qui tournent sous l'UID `opentv`, seul `opentv.service` atteint **ces deux dossiers** :
+  `opentv-catalogue-refresh`, `opentv-catalogue-ratings`, `opentv-catalogue-ratings-retry`, `opentv-cec`,
+  `opentv-cec-announce`, `opentv-cec-follower` et `opentv-cec-return` (sept unités sœurs non root) masquent
+  **seulement** les deux arbres `/etc/opentv/x-account` et `/var/lib/opentv/x-account` (`InaccessiblePaths=-…`,
+  optionnels). L'exclusivité ne vaut donc que pour ce qui est rangé dedans : JSON, secret client, certificat et clé
+  TLS (`client_secret_file`, `tls_cert_file`, `tls_key_file`) dans `/etc/opentv/x-account/`, `state_dir` (jetons,
+  budget, compteur) égal à `/var/lib/opentv/x-account` ou en dessous. Un fichier placé ailleurs, même en chemin absolu,
+  propriétaire `opentv` et mode 0600 (contrôles que le service fait bien), reste lisible par ces sept unités du même
+  UID : le mode ne sépare pas deux processus `opentv`. Les unités root ne les masquent pas (root les lit de toute
+  façon). Le profil Chromium du kiosque n'est **ni lu ni modifié** : aucun cookie, aucun stockage, aucune navigation
+  vers x.com.
 - Pas de second compte : « Connecter » n'existe que déconnecté, et le service refuse une 2e demande (409).
 
 ## Médias X
@@ -107,7 +113,10 @@ politique** n'est fait. Mesure sur Chromium 156 Debian, pas sur le Chromium de l
    La commande, lancée en `opentv`, ne peut pas lire `/etc/opentv/opentv.env` (root 0640). Elle prend donc le chemin par
    défaut ci-dessus. Si `OPENTV_X_ACCOUNT_CONFIG` y désigne un autre fichier, ajouter
    `--config <même chemin absolu>` à **chaque** commande `x-account` (`status`, `budget`). Seul le chemin est
-   affiché, jamais le contenu ni un secret.
+   affiché, jamais le contenu ni un secret. Pour l'installation standard, un chemin personnalisé reste **dans**
+   `/etc/opentv/x-account/` (JSON, secret, certificat, clé) et `state_dir` dans `/var/lib/opentv/x-account` : ce sont
+   les seuls arbres masqués aux sept unités sœurs (voir « Fichiers » plus haut). Un chemin absolu en 0600 ailleurs est
+   accepté par le service et la commande mais ne suffit pas à l'isoler.
 4. **Activer la tuile** : `OPENTV_X_ACCOUNT=1` (avec `OPENTV_X_TV=1`) dans `/etc/opentv/opentv.env`, puis
    `sudo systemctl restart opentv.service`. Ensuite, sur la télé : tuile X → Connecter → scanner → accepter.
 5. **Budget (seulement si Alex accepte la dépense)** : crédits et **plafond de dépense** dans la console X, puis

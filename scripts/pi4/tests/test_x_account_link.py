@@ -433,7 +433,45 @@ def x_account_isolation(test, unit_dir):
     test.assertEqual(seen, OPENTV_UID_UNITS)
 
 
+def x_account_doc_contract(test, md, env):
+    """Notes opérateur : l'exclusivité ne vaut que pour les DEUX arbres masqués ; tout fichier du compte (JSON, secret,
+    cert/clé TLS, état) doit y rester, un chemin absolu 0600 ailleurs ne suffit pas (même UID que les unités sœurs)."""
+    import re
+    siblings = sorted(u[:-len(".service")] for u in OPENTV_UID_UNITS - {"opentv.service"})
+    files = md[md.index("- Fichiers :"):md.index("- Pas de second compte")]
+    test.assertEqual(len(siblings), 7)
+    test.assertIn("sept unités sœurs non root", files)
+    for u in siblings:
+        test.assertIn("`%s`" % u, files)
+    test.assertIn("**seulement** les deux arbres `%s` et `%s`" % X_ACCOUNT_DIRS, files)
+    for k in ("client_secret_file", "tls_cert_file", "tls_key_file", "state_dir", "0600"):
+        test.assertIn(k, files)
+    test.assertIn("le mode ne sépare pas deux processus `opentv`", files)
+    cli = md[md.index("`--config <même chemin absolu>`"):md.index("4. **Activer la tuile**")]
+    for d in X_ACCOUNT_DIRS:
+        test.assertIn(d, cli)
+    test.assertIn("ne suffit pas", cli)
+    # l'exemple de configuration range chaque fichier et l'état dans l'arbre masqué correspondant
+    ex = json.loads(re.search(r"```json\n(.+?)\n   ```", md, re.S).group(1)
+                    .replace("<Client ID>", "x").replace("<IP LAN de la Pi>", "x").replace("<ton-domaine>", "x"))
+    for k in ("client_secret_file", "tls_cert_file", "tls_key_file"):
+        test.assertTrue(ex[k].startswith(X_ACCOUNT_DIRS[0] + "/"), k)
+    test.assertEqual(ex["state_dir"], X_ACCOUNT_DIRS[1])
+    block = env[env.index("#OPENTV_X_ACCOUNT_CONFIG="):]
+    block = block[:block.index("# Réglages")]
+    test.assertIn("#OPENTV_X_ACCOUNT_CONFIG=%s/x-account.json\n" % X_ACCOUNT_DIRS[0], block)
+    test.assertIn("Seuls les arbres %s et %s sont masqués aux sept unités sœurs non root" % X_ACCOUNT_DIRS, block)
+    for k in ("state_dir", "certificat/clé TLS", "un chemin absolu en 0600 ailleurs ne suffit pas", "--config"):
+        test.assertIn(k, block)
+
+
 class TestUnitIsolation(unittest.TestCase):
+    def test_operator_notes_match_the_masked_trees(self):
+        def read(name):
+            with open(os.path.join(PI4, name), encoding="utf-8") as f:
+                return f.read()
+        x_account_doc_contract(self, read("X-ACCOUNT.md"), read("opentv-pi.env.example"))
+
     def test_only_the_main_service_reaches_x_account_files(self):
         x_account_isolation(self, os.path.join(PI4, "systemd"))
         with open(os.path.join(PI4, "systemd", "opentv.service"), encoding="utf-8") as f:
