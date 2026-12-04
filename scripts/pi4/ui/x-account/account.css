@@ -1,0 +1,11 @@
+/* OpenTV Pi — écran « mode compte non relié » de la tuile X (account.mjs). Variables : styles.css du client X. */
+.otxa-panel { max-width: 1380px; margin: 120px auto 0; padding: 56px 72px; border-radius: 32px; background: var(--card);
+  border: 3px solid var(--line); font-size: 32px; line-height: 1.45; }
+.otxa-panel h1 { margin: 0 0 28px; font-size: 48px; }
+.otxa-panel p { margin: 0 0 22px; }
+.otxa-panel .otxa-howto { color: var(--text); }
+.otxa-panel .otxa-note { color: var(--muted); font-size: 28px; }
+.otxa-home { display: inline-block; margin-top: 18px; padding: 16px 40px; border-radius: 18px; font-size: 32px;
+  background: #223040; color: var(--text); border: 4px solid var(--focus); outline: none; }
+.otxa-help { position: fixed; left: 0; right: 0; bottom: 0; padding: 22px 64px; background: #05070a; color: var(--muted);
+  font-size: 28px; }

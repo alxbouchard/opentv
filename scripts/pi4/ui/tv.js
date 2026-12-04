@@ -55,7 +55,10 @@
   var APPS = { x: { id: "app:x", app: "x", kind: "app", title: "X", url: "https://x.com/home" },
                // « X · Essai » (OPENTV_X_TRIAL) : démo du nouveau client X, route locale /x-trial/ (publications fictives)
                xtrial: { id: "app:xtrial", app: "xtrial", kind: "app", title: "X · Essai", mark: "X", tag: "Essai",
-                         url: "/x-trial/" } };
+                         url: "/x-trial/" },
+               // tuile X en MODE COMPTE (OPENTV_X_ACCOUNT=1, annoncée À LA PLACE de « x ») : même titre, client X
+               // autonome sur la route locale /x-account/, jamais x.com ni une démo
+               xaccount: { id: "app:xaccount", app: "xaccount", kind: "app", title: "X", url: "/x-account/" } };
   var MSG_APP_PHONE = "Utilise la télécommande de la télé pour ouvrir X.";
   // Reprise après redémarrage du service : la clé de page change à chaque démarrage. Un 403 explicite « tv_key »
   // recharge /tv (qui porte la nouvelle clé) après une attente croissante, au plus RELOAD_MAX fois par fenêtre,
@@ -493,6 +496,13 @@
       $("htitle").className = "htitle";
       $("hmeta").textContent = "Démo du nouveau client X : publications fictives, aucun compte";
       $("hdesc").textContent = "OK ouvre l'essai. Rien n'est envoyé à X. Retour revient à OpenTV.";
+    } else if (isApp(it) && it.app === "xaccount") {   // mode compte : client OpenTV, jamais x.com
+      setKicker(r.title);
+      $("htitle").textContent = it.title;
+      $("htitle").className = "htitle";
+      $("hmeta").textContent = "Ton fil X dans le client OpenTV (mode compte)";
+      $("hdesc").textContent = "OK ouvre X ici, sans x.com. Sans compte relié, X le dit et n'affiche rien. Retour " +
+        "revient à OpenTV.";
     } else if (isApp(it)) {   // application : texte d'usage, aucune note, aucun badge
       setKicker(r.title);
       $("htitle").textContent = it.title;

@@ -16,7 +16,7 @@ import time
 from . import (VERSION, agents, bootid, canvas_tools, canvas_tv, cec, config, fsutil, musesetup, netjobs, netstate,
                nethelper, peeruid, phoneremote, tools, tvcontrol, validate, wifiscan)
 from .foryou import ForYou, EngineError
-from . import poweroff, promotion, xcontext, xentry, xescape, xprobe
+from . import poweroff, promotion, xaccount, xcontext, xentry, xescape, xprobe
 from . import source as sourcemod
 from .playback import Playback
 from .playerclient import PlayerClient
@@ -252,6 +252,7 @@ class App:
         # X TV : UN post partagé par Alex (← sur x.com, TTL 10 min) + sonde canari (xprobe, TTL court) ; mémoire seule
         self.x_context, self.x_probe = xcontext.XContext(mono=mono), xprobe.XProbe(mono=mono)
         self.x_entry = xentry.XEntry(cfg.run_dir, mono=mono, log=log)   # identifiant X du téléphone : mémoire seule
+        self.x_account_adapter = None   # tuile X mode compte (xaccount) : adaptateur INJECTÉ ; None = « non relié »
         if self.remote is not None:
             self.remote.interceptor = self._remote_intercept
         self.boot_id = _boot_id(proc_root)
@@ -1163,8 +1164,7 @@ class App:
                     "foryou": self.foryou is not None, "remote": self._remote_view(),
                     "playback": self.playback.view(), "canvas": canvas, "power": power,
                     # applications de l'accueil (rangée « Applications », jamais un film) : X TV Mode seulement
-                    "apps": ([{"id": "x", "title": "X"}] if self.cfg.x_tv else []) +
-                            ([{"id": "xtrial", "title": "X · Essai"}] if self.cfg.x_tv and self.cfg.x_trial else []),
+                    "apps": xaccount.home_apps(self.cfg),   # X (x.com, ou /x-account/ en mode compte), X · Essai
                     # pilotage par assistant : actions en attente (fiche, film lancé, touche), à réclamer une fois
                     "actions": {"pending": [] if self.setup_mode else self.tv_actions.pending()}}
 
