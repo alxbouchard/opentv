@@ -9,7 +9,7 @@
      py   -> "ACCOUNT"          adaptateur fictif injecté
      node -> "ACCOUNT <json>"   tuile X -> fil : ↑↓ (son, pause), → actions, OK tenu, détail, Retour clavier, Quitter X
      py   -> "DETAIL"
-     node -> "X_DETAIL <json>"  tuile X -> ↓ vidéo -> OK détail (lecture en cours) ; Python envoie KEY_EXIT 174
+     node -> "X_DETAIL <json>"  remote.mjs retiré (témoin négatif) : tuile X -> ↓ vidéo -> OK détail ; Python envoie 174
      py   -> "RESTART"          relance simulée du kiosque (onglet fermé, /tv rouverte, même profil)
      node -> "TV <json>"
      py   -> "END"              dernière ligne JSON.
@@ -260,7 +260,9 @@ const PROBE = () => {
     await until("!!document.querySelector('.otx-detail') && !document.querySelector('.otx-detail').hidden", "détail ouvert");
     lv = await levels();
     only(lv, "m-b", 660, "détail avant 174");
-    say("X_DETAIL " + JSON.stringify({ url: await passive("location.pathname"), sel: await sel() }));
+    await until("document.documentElement.dataset.otxRemote === 'absent'", "remote.mjs absent (témoin négatif)");
+    say("X_DETAIL " + JSON.stringify({ url: await passive("location.pathname"), sel: await sel(),
+      remote: await passive("document.documentElement.dataset.otxRemote || null") }));
     await expect("RESTART");
     const s3 = { before_restart: await passive("location.pathname") };
     await page.close();                                      // kiosque relancé : onglet fermé, URL de démarrage /tv

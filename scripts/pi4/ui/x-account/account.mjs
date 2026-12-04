@@ -3,7 +3,8 @@
 // importé, `?mode=demo` est ignoré. Aucun stockage, aucun cookie, aucune navigation vers x.com : le profil du kiosque
 // n'est pas touché (retour arrière = drapeau à 0, la tuile X rouvre x.com sur la session intacte).
 // Sortie : « Quitter X » (OK) ou, sur l'écran « non relié », OK / Échap -> /tv. La touche Retour Samsung (KEY_EXIT 174)
-// n'atteint jamais la page : /tv a posé le témoin « X ouvert », le filet d'opentv-x-escape relance le kiosque vers /tv.
+// n'atteint jamais la page en keydown : remote.mjs reçoit l'appui relayé par le service (un pas du client, tenue = /tv) ;
+// sans accusé de la page (figée, module absent), le filet d'opentv-x-escape relance le kiosque vers /tv.
 const HOME = '/tv';
 const API = Object.freeze(['/api/x/status', '/api/x/feed', '/api/x/action']);
 const MEDIA_ORIGINS = Object.freeze(['https://video.twimg.com']); // = media-src de la CSP (xaccount.CSP)
@@ -11,6 +12,7 @@ const TV_KEY = document.querySelector('meta[name="opentv-tv-key"]')?.getAttribut
 const root = document.getElementById('app');
 let leaving = false;
 let app = null;
+let phase = 'boot';   // boot | unlinked | error | connected (Retour physique relayé : remote.mjs)
 
 function goHome() {
   if (leaving) return;
@@ -86,6 +88,7 @@ function showUnlinked(state) {
   help.textContent = 'OK : revenir à OpenTV · Retour : OpenTV';
   root.append(box, help);
   document.documentElement.dataset.otxAccount = state;
+  phase = 'unlinked';
   btn.focus();
   // Touches de confiance seulement ; la souris et les événements de page ne font rien.
   window.addEventListener('keydown', (e) => {
@@ -120,6 +123,7 @@ function bootError() {
   p.textContent = 'Le client X n’a pas pu démarrer : un fichier est absent ou invalide. Aucune publication n’est affichée. Retour ramène à OpenTV.';
   root.append(p);
   document.documentElement.dataset.otxBootError = '1';
+  phase = 'error';
 }
 
 async function readStatus(f) {
@@ -132,6 +136,12 @@ async function readStatus(f) {
     return 'error';
   }
 }
+
+// Retour physique : module isolé, chargé à part (absent ou invalide : le client marche, filet de relance seul).
+import('./remote.mjs').then((m) => m.startRemote({
+  key: TV_KEY, home: goHome, back: () => { if (app && typeof app.back === 'function') app.back(); },
+  getState: () => ({ phase: leaving ? 'leaving' : phase, nav: app ? app.state.nav : null, screen: app ? app.state.screen : null }),
+})).catch(() => { document.documentElement.dataset.otxRemote = 'absent'; });
 
 let mods = null;
 try {
@@ -154,6 +164,7 @@ if (!mods) {
     document.documentElement.dataset.otxMedia = 'media.mjs#createMediaController';
     interceptExit(keyOf);
     app = createApp({ root, data: createGatewayData({ fetch: f }), mode: 'compte', mediaOrigins: MEDIA_ORIGINS, onExit: goHome });
+    phase = 'connected';
     await app.ready;
   }
   document.documentElement.dataset.otxBooted = '1';

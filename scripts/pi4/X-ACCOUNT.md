@@ -64,7 +64,6 @@ l'état inconnu jusqu'au prochain fil (un 2e OK ne réécrit donc jamais). Aucun
 3. **Médias X** : la CSP autorise `https://video.twimg.com`, mais la politique Chromium du kiosque
    (`URLBlocklist: *`, `URLAllowlist` sans twimg) n'a pas été modifiée : la lecture de médias X réels sur la Pi est
    **non vérifiée**. Les clips du banc sont servis à une URL de fixture même origine.
-4. **Retour physique court** (voir ci-dessous).
 
 ## Télécommande : ce qui est vérifié, et la limite de la sortie physique
 
@@ -79,29 +78,60 @@ Vérifié au banc (Chromium complet réel, fichiers installés par `install.sh -
 - OK sur le post : détail (même `<video>`, lecture conservée) ; **Échap** (Retour clavier) : retour au même post du
   fil, vidéo revenue dans sa carte ; Échap au fil : « Quitter X ? » (Rester au focus) ; → Quitter + OK : `/tv`, aucun
   nouveau lecteur ni requête média ensuite.
-- **KEY_EXIT 174** sur un périphérique `vc4-hdmi` simulé, vraie aide (`OPENTV_X_BACK=1`) et vraie action root :
-  depuis le **détail**, aucune page n'accuse le Retour → après l'attente d'accusé (`ACK_S` = 3 s, mesuré 3,1 s) le
-  kiosque est relancé → `/tv`, témoin retiré, aide désarmée. Un 174 venu d'un clavier n'est jamais lu.
+- Témoin négatif : `ui/x-account/remote.mjs` retiré de l'installation, le client marche encore et un **KEY_EXIT 174**
+  depuis le détail n'est accusé par aucune page → filet après `ACK_S` (mesuré ≈ 3,1–3,3 s) → `/tv`.
 
-**Limite exacte de la sortie physique** : la touche Retour Samsung n'est pas délivrée à la page (Chromium/Wayland) et
-le relais de Retour court (`/api/tv/x/remote`) n'accepte que l'origine de l'extension x.com. Dans le mode compte,
-**tout Retour physique** (court ou tenu, depuis le fil, le détail ou « Quitter X ? ») **quitte donc X par la relance du
-kiosque** : appui court après ≈ 3 s (mesuré au banc) ; appui tenu après ≈ 1 s + 4 s (`HOLD_S` + `EXIT_GRACE_S`, lu
-dans le code, non mesuré ici) — jamais un pas en arrière dans le client, jamais l'état restauré ; la lecture en cours
-est coupée par la relance. Détail → fil et « Quitter X ? » ne sont atteignables qu'au **clavier** (Échap/Retour
-arrière) ou par une télécommande qui envoie ces touches à Chromium — **pas** par le Retour Samsung tel qu'il arrive
-aujourd'hui. Relayer ce Retour à la page locale (accusé par document, comme `xremote.js`) est un raccord à faire.
+## Retour physique Samsung (KEY_EXIT 174) dans le mode compte
 
-Non vérifié : télécommande Samsung physique, son audible sur la TV et sortie HDMI, passage à « Regarder » après ce
+La touche n'est jamais livrée à la page (Chromium/Wayland). La vraie aide `opentv-x-escape` (evdev `vc4-hdmi`, armée
+par le témoin « X ouvert ») pose l'appui ; `opentv.service` le relaie avec le **même** `RemoteRelay` que l'extension
+x.com, mais par des routes propres au mode compte : `POST /api/x/remote` `{since, page}` et `/api/x/remote/ack`
+`{id, result, page}` (drapeau, clé TV, `Sec-Fetch-Site: same-origin`, `Origin` = la page, JSON fermé ≤ 256 o). Les
+routes de l'extension (`/api/tv/x/remote*`, `Origin` de l'extension) sont inchangées et refusent la page locale.
+`ui/x-account/remote.mjs` (module isolé, chargé à part par `account.mjs`) décide et accuse ; le pas est exécuté par
+`createApp().back()` = le **même réducteur** que la touche Retour du client (jamais OK ni flèche : aucune action de
+compte, aucune lecture, aucun rechargement).
+
+| Où | Retour court | Retour tenu (≥ `HOLD_S`) |
+|---|---|---|
+| détail d'un post | fil, **même post** (même `<video>`, lecture conservée) | OpenTV |
+| contrôles d'un post (→) | le post | OpenTV |
+| fil / écran d'état | « Quitter X ? », **Rester** au focus | OpenTV |
+| « Quitter X ? » | Rester (Quitter = choix explicite → + OK) | OpenTV |
+| « aucun compte relié », démarrage, erreur | OpenTV | OpenTV |
+
+Garde-fous : document **visible** seulement (masqué : ni attente, ni accusé, ni action) ; un appui à la fois ; action
+SEULEMENT après un accusé **accepté** (premier de cet appui, par ce document qui l'a reçu) en ≤ 1 s, document visible et
+client dans le **même état** ; un appui antérieur au document n'est jamais rejoué (service : `stale`, pas de relance) ;
+jeton de document renouvelé après restauration du cache. **Secours inchangé** : sans accusé (page figée, module absent,
+service en panne) l'aide relance le kiosque après `ACK_S` ; tenue accusée mais X toujours ouvert après `EXIT_GRACE_S` :
+relance.
+
+Vérifié au banc (`tests/test_x_account_remote.py::TestXAccountRemoteBrowser` : Chromium complet, fichiers installés,
+vrai service, vraie aide, octets 174 sur un `vc4-hdmi` simulé, **aucune** touche Retour/Échap envoyée à la page) :
+non relié → `/tv` ; détail → fil même post, vidéo revenue dans sa carte et toujours en lecture, même document ;
+fil → « Quitter X ? » → Rester → « Quitter X ? » → Quitter (→ + OK) → `/tv` ; appui tenu → `/tv` sans relance ;
+appui antérieur au document (1re attente retenue) → `stale`, rien fait, pas de relance ; document masqué → aucun accusé,
+rien fait, relance ; page figée 6 s dans le détail → relance à ≈ 3,2 s, accusé tardif refusé (409), aucun pas au dégel.
+Accusé reçu ≈ 0,05–0,14 s après l'appui ; aucune relance quand la page accuse. Témoins négatifs : 4 mutants navigateur
+(pas sans effet, accusé d'un document masqué, action sans accusé accepté, « Quitter X ? » qui quitte) font échouer le
+banc ; 14 mutants du module échouent au harnais Node (`tests/x_account_remote_harness.mjs`).
+
+Limites : visibilité masquée **simulée** dans la page (Chromium headless garde tout onglet « visible ») ; attentes
+abandonnées d'un document fermé occupent le service jusqu'à 8 s (au-delà de 2 : `429`, la page réessaie après 1 s ;
+un appui dans cet intervalle passe par le filet) ; clé TV tournée (service relancé) : plus d'attente, filet seul.
+
+Non vérifié : télécommande Samsung physique (Retour court compris : banc seulement), son audible sur la TV et sortie HDMI, passage à « Regarder » après ce
 client sur la Pi, vrai compte, persistance côté X, médias `video.twimg.com` réels.
 
 ## Tests
 
 ```sh
 cd scripts/pi4
-python3 -m unittest -v tests.test_x_account            # contrat, drapeau, retour arrière, portes (sans navigateur)
+python3 -m unittest -v tests.test_x_account tests.test_x_account_remote   # contrat, portes, harnais + mutants
 OPENTV_TEST_PLAYWRIGHT=…/playwright-core OPENTV_TEST_CHROME_FULL=…/chrome \
-  python3 -m unittest -v tests.test_x_account.TestXAccountTileBrowser   # banc Chromium, sous le verrou partagé
+  python3 -m unittest -v tests.test_x_account.TestXAccountTileBrowser \
+  tests.test_x_account_remote.TestXAccountRemoteBrowser   # banc Chromium, sous le verrou partagé
 ```
 
 Le banc exige `node`, `ffmpeg` (clips 440/660 Hz générés dans un dossier temporaire), un Chromium complet et la
