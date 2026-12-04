@@ -6,7 +6,12 @@
 //   détail -> fil sur le même post ; contrôles du post -> le post ; fil (ou écran d'état) -> « Quitter X ? » (Rester au
 //   focus) ; « Quitter X ? » -> Rester. Quitter reste un choix explicite (→ Quitter + OK). Jamais OK ni flèche : jamais
 //   une action de compte, une lecture ni un rechargement.
-//   Écran « non relié », démarrage, erreur de chargement : OpenTV (rien d'autre à retrouver).
+//   Menu « Compte X » du fil : refermé (jamais un choix : ni déconnexion ni sortie).
+//   Écrans de COMPTE (account.mjs, client X non monté) : QR en cours -> Annuler (demande invalidée, port refermé, on
+//   reste dans X) ; confirmation « Déconnecter ? » -> Annuler (rien validé, retour au fil) ; échange OAuth en cours ou
+//   opération de compte en vol -> accusé « busy », rien fait (tenu = OpenTV) ; Connecter, relié sans budget,
+//   non configuré, erreur -> OpenTV (jamais « Connecter » : aucune autorisation lancée par Retour).
+//   Démarrage, erreur de chargement : OpenTV (rien d'autre à retrouver).
 // Appui TENU (op « exit » de l'aide) : OpenTV.
 // Garde-fous : document VISIBLE seulement (masqué/prérendu : ni attente, ni accusé, ni action) ; chaque décision est
 // accusée (POST /api/x/remote/ack) et exécutée SEULEMENT si le service l'accepte (premier accusé de cet appui, par CE
@@ -22,11 +27,18 @@ export const WAIT_TIMEOUT_MS = 12000;   // > attente bornée du service (xescape
 const ID_RE = /^[0-9a-f]{16}$/;
 
 // <decide>
-// s = { phase: 'boot'|'unlinked'|'error'|'connected'|'leaving', nav: {view, zone}, screen } -> back|feed|confirm|exit
+// s = { phase: 'boot'|'account'|'error'|'connected'|'leaving', nav: {view, zone}, screen, account?, busy? }
+//   -> back|feed|confirm|exit|busy
 export function decide(op, s) {
   if (op !== 'back') return 'exit';
+  if (s.phase === 'account') {
+    if (s.busy || s.account === 'exchanging') return 'busy';               // opération en vol : rien
+    if (s.account === 'pending' || s.account === 'confirm') return 'back'; // QR / confirmation : Annuler
+    return 'exit';
+  }
   if (s.phase !== 'connected' || !s.nav) return 'exit';
   if (s.nav.view === 'exit') return 'feed';          // « Quitter X ? » : Retour = Rester, jamais Quitter
+  if (s.nav.view === 'menu') return 'back';          // menu « Compte X » : refermé, jamais un choix
   if (s.screen !== 'ready') return 'confirm';
   if (s.nav.view === 'detail' || s.nav.zone === 'action') return 'back';
   return 'confirm';
@@ -66,6 +78,7 @@ export function startRemote({ key, getState, back, home, fetch: f = globalThis.f
     if (!ok || now() - t0 > ACK_ACT_MS || !live() || r.page !== page) return;   // refusé, tardif, masqué : rien
     const s1 = getState();
     if (s1.phase !== s0.phase || s1.nav !== s0.nav || s1.screen !== s0.screen) return;   // état changé : rien
+    if (d === 'busy') return;                          // accusé (pas de relance), aucune action
     if (d === 'exit') home(); else back();
   }
 

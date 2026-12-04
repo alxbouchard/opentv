@@ -100,7 +100,8 @@ class TestLocalRoutes(_Svc):
         self.assertEqual(self.post(xescape.REMOTE_PATH, W, origin=xcontext.EXTENSION_ORIGIN)[0], 200)
         from opentv_pi import xprobe
         self.assertIs(xprobe.POSTS[xescape.REMOTE_PATH], xescape.handle_remote)
-        self.assertEqual(set(xaccount.POSTS), {xaccount.ACTION_PATH, xaccount.REMOTE_PATH, xaccount.REMOTE_ACK_PATH})
+        self.assertEqual(set(xaccount.POSTS), {xaccount.ACTION_PATH, xaccount.REMOTE_PATH, xaccount.REMOTE_ACK_PATH,
+                                               xaccount.CONNECT_PATH, xaccount.CANCEL_PATH, xaccount.DISCONNECT_PATH})
 
     def test_flag_off_404(self):
         a = make_app(self, OPENTV_SHARE_DIR=staged_share(self))
@@ -171,9 +172,15 @@ class TestRemoteModuleHarness(unittest.TestCase):
         exp = {"detail": ("back", "back"), "action": ("back", "back"), "feed": ("confirm", "back"),
                "refresh": ("confirm", "back"), "loading": ("confirm", "back"), "error_screen": ("confirm", "back"),
                "exitview": ("feed", "back"), "unlinked": ("exit", "home"), "boot": ("exit", "home"),
-               "booterror": ("exit", "home"), "leaving": ("exit", "home"), "hold": ("exit", "home")}
+               "booterror": ("exit", "home"), "leaving": ("exit", "home"), "hold": ("exit", "home"),
+               # intégration X · Compte : menu refermé ; QR / confirmation = Annuler ; jamais Connecter ni Déconnecter
+               "menu": ("back", "back"), "menu_status": ("back", "back"),
+               "acct_pending": ("back", "back"), "acct_confirm": ("back", "back"),
+               "acct_exchanging": ("busy", None), "acct_busy": ("busy", None),
+               "acct_disconnected": ("exit", "home"), "acct_blocked": ("exit", "home"),
+               "acct_not_configured": ("exit", "home"), "acct_error": ("exit", "home")}
         for k, (ack, act) in exp.items():
-            self.assertEqual(o[k], {"acks": [ack], "acts": [act]}, k)
+            self.assertEqual(o[k], {"acks": [ack], "acts": [act] if act else []}, k)
         for k in ("ack_refuse", "ack_okfalse", "ack_silent", "ack_late"):
             self.assertEqual(o[k], {"acks": ["back"], "acts": [], "waits": 2}, k)    # rien ; l'attente reprend
         for k in ("moved", "phase_moved", "hidden_mid"):
@@ -219,6 +226,14 @@ class TestRemoteModuleHarness(unittest.TestCase):
             "concurrent_waits": ("        await handle(b.id, b.op);", "        handle(b.id, b.op);"),
             "same_token_after_cache": ("r.page = token(c); loop();", "loop();"),
             "retry_hot_loop": ("      delay = RETRY_MS;\n    } finally", "      delay = 0;\n    } finally"),
+            "qr_exits": ("if (s.account === 'pending' || s.account === 'confirm') return 'back';",
+                         "if (s.account === 'confirm') return 'back';"),
+            "confirm_exits": ("if (s.account === 'pending' || s.account === 'confirm') return 'back';",
+                              "if (s.account === 'pending') return 'back';"),
+            "account_all_back": ("    return 'exit';\n  }\n  if (s.phase !== 'connected'", "    return 'back';\n  }\n  if (s.phase !== 'connected'"),
+            "busy_ignored": ("if (s.busy || s.account === 'exchanging') return 'busy';", ""),
+            "busy_acts": ("    if (d === 'busy') return;", ""),
+            "menu_confirms": ("  if (s.nav.view === 'menu') return 'back';", ""),
         }
         d = tempfile.mkdtemp(prefix="otvxarm", dir="/tmp")
         self.addCleanup(shutil.rmtree, d, True)

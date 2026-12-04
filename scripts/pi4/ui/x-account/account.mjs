@@ -28,7 +28,7 @@ let pollTimer = 0;
 let tickTimer = 0;
 let lastView = null;
 let mods = null;
-let phase = 'boot';   // boot | unlinked (écrans de compte) | error | connected (fil) — Retour relayé : remote.mjs
+let phase = 'boot';   // boot | account (écrans de compte) | error | connected (fil) — Retour relayé : remote.mjs
 
 // Transport : seulement les chemins du contrat, même origine, clé TV en en-tête. Clé périmée (service redémarré) :
 // la page est rechargée UNE fois si elle a plus de 5 s ; la requête refusée n'a rien écrit (portes avant tout appel).
@@ -135,7 +135,7 @@ function show(kind, { title, lines = [], buttons, focus = 0, extra = null, onBac
   const help = el('div', 'otxa-help', buttons.length > 1 ? '← → Choisir · OK Valider' : buttons.length ? 'OK Valider' : 'Patiente…');
   root.append(box, help);
   screen = { kind, buttons, nodes, row, focus: Math.min(focus, buttons.length - 1), onBack };
-  phase = 'unlinked';
+  phase = 'account';
   document.documentElement.dataset.otxAccount = kind;
   paintFocus();
 }
@@ -425,9 +425,16 @@ function bootError() {
 }
 
 // Retour physique : module isolé, chargé à part (absent ou invalide : le client marche, filet de relance seul).
+// Écran de compte : Retour court = « Annuler » du QR (demande invalidée) ou de la confirmation (rien validé) SEULEMENT ;
+// jamais Connecter ni Déconnecter (remote.mjs décide ; tout autre écran de compte -> OpenTV).
 import('./remote.mjs').then((m) => m.startRemote({
-  key: TV_KEY, home: goHome, back: () => { if (app && typeof app.back === 'function') app.back(); },
-  getState: () => ({ phase: leaving ? 'leaving' : phase, nav: app ? app.state.nav : null, screen: app ? app.state.screen : null }),
+  key: TV_KEY, home: goHome,
+  back: () => {
+    if (app) { if (typeof app.back === 'function') app.back(); return; }
+    if (screen && (screen.kind === 'pending' || screen.kind === 'confirm') && screen.onBack) screen.onBack();
+  },
+  getState: () => ({ phase: leaving ? 'leaving' : phase, nav: app ? app.state.nav : null,
+    screen: app ? app.state.screen : screen, account: !app && screen ? screen.kind : null, busy }),
 })).catch(() => { document.documentElement.dataset.otxRemote = 'absent'; });
 
 try {

@@ -30,7 +30,8 @@ function env(o = {}) {
     addEventListener: (t, fn) => { (listeners['d:' + t] ||= []).push(fn); } };
   const win = { addEventListener: (t, fn) => { (listeners['w:' + t] ||= []).push(fn); } };
   const fire = (k, e) => { for (const fn of listeners[k] || []) fn(e || {}); };
-  const st = { phase: o.phase || 'connected', view: o.view || 'feed', zone: o.zone || 'post', screen: o.screen || 'ready' };
+  const st = { phase: o.phase || 'connected', view: o.view || 'feed', zone: o.zone || 'post', screen: o.screen || 'ready',
+    account: o.account || null, busy: !!o.busy };
   st.nav = { view: st.view, zone: st.zone };
   const acts = [];
   const waits = [];
@@ -59,7 +60,7 @@ function env(o = {}) {
   let n = 0;
   const crypto = { getRandomValues: (a) => { n++; a.fill(n); return a; } };
   const r = mod.startRemote({ key: 'k'.repeat(40), fetch, doc, win, later, clear, now: () => c.t, crypto,
-    getState: () => ({ phase: st.phase, nav: st.nav, screen: st.screen }),
+    getState: () => ({ phase: st.phase, nav: st.nav, screen: st.screen, account: st.account, busy: st.busy }),
     back: () => { acts.push('back'); st.nav = { moved: acts.length }; },
     home: () => { acts.push('home'); } });
   const deliver = async (id, op = 'back') => { const w = waits[waits.length - 1]; w.res(200, { ok: true, id, op }); await advance(0); };
@@ -74,6 +75,11 @@ for (const [name, o] of Object.entries({
   detail: { view: 'detail' }, feed: {}, refresh: { zone: 'refresh' }, action: { zone: 'action' }, exitview: { view: 'exit' },
   loading: { screen: 'loading' }, error_screen: { screen: 'error' }, unlinked: { phase: 'unlinked' }, boot: { phase: 'boot' },
   booterror: { phase: 'error' }, leaving: { phase: 'leaving' },
+  menu: { view: 'menu' }, menu_status: { view: 'menu', screen: 'error' },
+  acct_pending: { phase: 'account', account: 'pending' }, acct_confirm: { phase: 'account', account: 'confirm' },
+  acct_exchanging: { phase: 'account', account: 'exchanging' }, acct_busy: { phase: 'account', account: 'pending', busy: true },
+  acct_disconnected: { phase: 'account', account: 'disconnected' }, acct_blocked: { phase: 'account', account: 'blocked' },
+  acct_not_configured: { phase: 'account', account: 'not_configured' }, acct_error: { phase: 'account', account: 'error' },
 })) {
   const e = env(o);
   await e.advance(0);

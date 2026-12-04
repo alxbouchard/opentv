@@ -617,7 +617,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     // play or a reload; nothing after « Quitter X ».
     back() {
       if (closed) return false;
-      const r = reduce(nav, 'back', { screen: screen.kind, ids: posts.map((p) => p.id), hasMedia });
+      const r = reduce(nav, 'back', { screen: screen.kind, ids: posts.map((p) => p.id), hasMedia, menu: menuSize });
       nav = r.s;
       if (r.effect && r.effect.type === 'close') run(r.effect);
       render();

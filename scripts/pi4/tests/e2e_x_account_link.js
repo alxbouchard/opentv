@@ -85,7 +85,8 @@ const expect = async (want) => { const c = await next(); if (c !== want) { throw
     const text = async () => { const t = await passive("(document.querySelector('.otxa-panel') || document.body).innerText"); out.texts.push(t); return t; };
     const help = () => passive("document.querySelector('.otxa-help, .otx-help')?.textContent ?? null");
     const press = async (key, settle) => { await page.keyboard.press(key); await sleep(settle || 120); };
-    const apiReqs = (from) => out.requests.slice(from).filter((r) => r.startsWith("/api/x/"));
+    // attente bornée du Retour physique relayé (remote.mjs, /api/x/remote*) : ni compte ni fil, comptée à part
+    const apiReqs = (from) => out.requests.slice(from).filter((r) => r.startsWith("/api/x/") && !r.startsWith("/api/x/remote"));
     const focusTitle = () => passive("(() => { const f = document.querySelector('.card.focused .t'); return f ? f.textContent : null; })()");
 
     // ---------- tuile X -> /x-account/ : compte non relié, « Connecter » au focus

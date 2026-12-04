@@ -177,7 +177,11 @@ compte, aucune lecture, aucun rechargement).
 | contrôles d'un post (→) | le post | OpenTV |
 | fil / écran d'état | « Quitter X ? », **Rester** au focus | OpenTV |
 | « Quitter X ? » | Rester (Quitter = choix explicite → + OK) | OpenTV |
-| écrans de compte (Connecter, QR, relié sans budget, confirmation, erreur), démarrage | OpenTV (QR en cours : annulé d'abord) | OpenTV |
+| menu « Compte X » | refermé, aucun choix | OpenTV |
+| QR en cours | **Annuler** : demande invalidée, retour HTTPS refermé, écran « Connecter » | OpenTV (QR annulé d'abord) |
+| « Déconnecter le compte X ? » | **Annuler** : rien validé, retour au fil (relu) | OpenTV |
+| échange OAuth en cours, opération de compte en vol | accusé `busy`, rien fait | OpenTV |
+| « Connecter », relié sans budget, non configuré, erreur, démarrage | OpenTV (jamais « Connecter ») | OpenTV |
 
 Garde-fous : document **visible** seulement (masqué : ni attente, ni accusé, ni action) ; un appui à la fois ; action
 SEULEMENT après un accusé **accepté** (premier de cet appui, par ce document qui l'a reçu) en ≤ 1 s, document visible et
@@ -201,6 +205,18 @@ depuis le détail n'est accusé par aucune page → filet après `ACK_S` (mesur�
 (`TestXAccountTileBrowser`). Sans accusé, un QR en cours est annulé par le service 15 s après la dernière
 interrogation de la page (port refermé).
 
+Intégration (`tests/test_x_account_combined.py::TestXAccountCombinedBrowser`, fichiers installés, fabrique de
+production, faux X TLS loopback, vraie aide, octets 174) : Connecter → QR → 174 = Annuler (port refermé, ancien QR
+mort, même document) → 174 sur « Connecter » = OpenTV sans aucune demande → tuile → QR décodé de la capture →
+consentement simulé chez le faux X → relié, budget à zéro (0 requête API) → budget → fil → détail → 174 = même post,
+même `<video>` revenu dans sa carte, même document, fil **non** redemandé → menu Compte X → 174 = refermé → Déconnecter
+→ confirmation → 174 = Annuler (jetons intacts, aucune révocation) → fil → appui tenu = OpenTV. Bilan : un seul échange
+de code, aucune écriture vers X, aucune relance du kiosque, un seul jeton Retour par document (pas de 2e démarrage au
+remontage du fil). Témoins négatifs (copie jetable, témoin non muté qui passe) : 4 mutants navigateur font échouer ce banc — Retour
+sur le QR sans effet, Retour sur la confirmation qui valide, type d'écran de compte non transmis (QR -> sortie),
+Retour du détail qui redemande le fil ; 6 mutants du module en plus au harnais Node (QR/confirmation -> sortie,
+tout écran de compte -> pas, `busy` ignoré ou exécuté, menu traité comme le fil).
+
 Limites : visibilité masquée **simulée** dans la page (Chromium headless garde tout onglet « visible ») ; attentes
 abandonnées d'un document fermé occupent le service jusqu'à 8 s (au-delà de 2 : `429`, la page réessaie après 1 s ;
 un appui dans cet intervalle passe par le filet) ; clé TV tournée (service relancé) : plus d'attente, filet seul.
@@ -215,7 +231,7 @@ cd scripts/pi4
 python3 -m unittest -v tests.test_x_account tests.test_x_account_link tests.test_x_account_remote   # sans navigateur
 PATH=~/.hermes/node/bin:$PATH OPENTV_TEST_PLAYWRIGHT=…/playwright-core OPENTV_TEST_CHROME_FULL=…/chrome \
   python3 -m unittest -v tests.test_x_account.TestXAccountTileBrowser tests.test_x_account_link.TestXAccountLinkBrowser \
-  tests.test_x_account_remote.TestXAccountRemoteBrowser   # sous le verrou Chromium partagé
+  tests.test_x_account_remote.TestXAccountRemoteBrowser tests.test_x_account_combined   # sous le verrou Chromium partagé
 ```
 
 Le banc navigateur exige `node`, `ffmpeg`, `openssl`, `cv2` (décodage du QR) et un Chromium complet. Les captures
