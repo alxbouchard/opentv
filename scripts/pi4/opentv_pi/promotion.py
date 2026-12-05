@@ -33,7 +33,24 @@ empreinte de livraison entière vérifiée, opt-in HDMI actif, émis dans le pas
 non échu (« expired », durée ≤ 24 h), champs exacts et bien typés, ET témoin de promotion terrain ANTÉRIEUR toujours
 présent, sûr et identique octet pour octet (`base` = son SHA-256) — sans vraie promotion antérieure, aucun essai.
 Le témoin de base n'est jamais modifié par l'essai : réinstaller la livraison qu'il promeut le rouvre (rollback).
-`promote --field-validated` avec l'opt-in HDMI exige un essai actif ; `demote` retire les deux témoins.
+`promote --field-validated` avec l'opt-in HDMI exige un essai actif ; `demote` retire les témoins.
+
+Opt-in du propriétaire (0.7.35), SANS horloge, formellement DISTINCT de la promotion ET de l'essai :
+
+  /etc/opentv/playback-owner-optin  root:root 0644, jamais livré/manifesté/écrit par install.sh (absent = OFF, état
+                                    d'une installation neuve) ; écrit seulement par `sudo opentv-pi playback
+                                    owner-enable --accept-unvalidated` (ou `owner-carry`, voir plus bas) ; retiré par
+                                    `owner-disable`, `demote` et uninstall.sh ; `field_validated:false`.
+
+Choix délibéré du propriétaire de garder « Regarder » sur une livraison dont le parcours n'est PAS validé sur le
+terrain (p. ex. Retour à la même carte non prouvé) : il n'atteste rien, n'expire jamais, ne devient jamais une
+promotion ni un essai et ne lève aucun autre contrôle (source approuvée, contrôleur armable, télécommande physique,
+remise à zéro). Il n'ouvre la porte (état « owner ») que si TOUT est vrai : même version, même empreinte de livraison
+entière vérifiée, même opt-in HDMI (« hdmi_mismatch » sinon), champs exacts, ET vraie promotion terrain antérieure
+toujours présente, sûre et identique octet pour octet (`base`). Il retient aussi l'empreinte, dans le manifeste, de
+chaque fichier du lecteur (`player`, REQUIRED sauf __init__.py) : après une mise à jour (« stale »), `owner-carry`
+le reporte sur la nouvelle livraison vérifiée SEULEMENT si aucun fichier du lecteur n'a changé ; sinon refus
+`player_changed` avec la liste, et seule une nouvelle décision explicite (`owner-enable`) le rouvre.
 """
 import hashlib
 import json
@@ -75,7 +92,15 @@ TRIAL_MAX_S = 24 * 3600
 TRIAL_KEYS = frozenset(("kind", "trial", "promoted", "field_validated", "hdmi_audio", "version", "code", "base",
                         "at", "expires"))
 TRIAL_STATUSES = ("active", "missing", "unsafe", "invalid", "stale", "expired", "future", "hdmi_off", "base_changed")
-OPEN = ("promoted", "trial")           # seuls états de porte qui ouvrent « Regarder »
+OWNER_NAME = "playback-owner-optin"    # à côté du témoin de promotion (même dossier root)
+OWNER_KIND = "owner-watch-opt-in"
+OWNER_CAP = 16384                      # un condensé par fichier du lecteur
+# fichiers dont le changement interdit le report automatique (owner-carry) : la version seule ne compte pas
+PLAYER_FILES = tuple(r for r in REQUIRED if r != "opentv_pi/__init__.py")
+OWNER_KEYS = frozenset(("kind", "owner_opt_in", "trial", "promoted", "field_validated", "hdmi_audio", "version",
+                        "code", "base", "player", "at", "carried_from"))
+OWNER_STATUSES = ("active", "missing", "unsafe", "invalid", "stale", "hdmi_mismatch", "base_changed")
+OPEN = ("promoted", "trial", "owner")  # seuls états de porte qui ouvrent « Regarder »
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 LINE_RE = re.compile(r"^([0-9a-f]{64})  (/[^\0\n]{1,1024})$")
 
@@ -138,31 +163,45 @@ def _sha_file(path):
 def code_digest(manifest=MANIFEST, uid_ok=None, root="/", verify_files=True):
     """Empreinte de la livraison installée : SHA-256 du manifeste, seulement si le manifeste est sûr, liste tous les
     fichiers REQUIRED et si chaque fichier listé a toujours l'empreinte annoncée. Sinon None (=> « stale »)."""
+    return _delivery(manifest, uid_ok, root, verify_files)[0]
+
+
+def _delivery(manifest, uid_ok, root, verify_files):
+    """-> (code_digest, entrées [(sha, chemin)]) de la livraison vérifiée ; (None, None) sinon."""
     data, err = _open_checked(manifest, _trusted(uid_ok), MANIFEST_CAP)
     if err or not data:
-        return None
+        return None, None
     try:
         lines = data.decode("utf-8").splitlines()
     except UnicodeDecodeError:
-        return None
+        return None, None
     entries = []
     for line in lines:
         if not line.strip():
             continue
         m = LINE_RE.fullmatch(line.rstrip("\r"))
         if not m:
-            return None
+            return None, None
         entries.append((m.group(1), m.group(2)))
     if not entries:
-        return None
+        return None, None
     for req in REQUIRED:
         if not any(p.endswith("/" + req) for _, p in entries):
-            return None
+            return None, None
     if verify_files:
         for want, p in entries:
             if _sha_file(os.path.join(root, p.lstrip("/"))) != want:
-                return None
-    return hashlib.sha256(b"opentv-delivery\0" + data).hexdigest()
+                return None, None
+    return hashlib.sha256(b"opentv-delivery\0" + data).hexdigest(), entries
+
+
+def player_digests(entries):
+    """{fichier du lecteur: SHA-256 de ses lignes (empreinte + chemin) dans le manifeste vérifié}."""
+    out = {}
+    for req in PLAYER_FILES:
+        lines = sorted("%s  %s" % (h, p) for h, p in entries if p.endswith("/" + req))
+        out[req] = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    return out
 
 
 def check(path=MARKER, uid_ok=None, manifest=MANIFEST, version=VERSION, root="/", verify_files=True, hdmi_audio=False):
@@ -316,17 +355,135 @@ def trial_write(path, marker=MARKER, manifest=MANIFEST, hours=None, hdmi_audio=F
     return doc
 
 
+# ------------------------------------------------------------------ opt-in du propriétaire (jamais une validation)
+def owner_path(marker=MARKER):
+    return os.path.join(os.path.dirname(marker) or ".", OWNER_NAME)
+
+
+class OwnerRefused(ValueError):
+    """Refus d'écriture/report de l'opt-in ; `changed` = fichiers du lecteur modifiés (player_changed)."""
+    def __init__(self, code, changed=()):
+        super().__init__(code)
+        self.changed = list(changed)
+
+
+def _hex(v):
+    return isinstance(v, str) and bool(HEX64_RE.match(v))
+
+
+def _owner_doc(path, uid_ok):
+    """-> (doc bien formé, None) ou (None, « missing »|« unsafe »|« invalid »)."""
+    data, err = _open_checked(path, _trusted(uid_ok), OWNER_CAP)
+    if err or data is None:
+        return None, err or "missing"
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None, "invalid"
+    if not isinstance(doc, dict) or set(doc) != OWNER_KEYS or doc["kind"] != OWNER_KIND \
+            or doc["owner_opt_in"] is not True or doc["trial"] is not False or doc["promoted"] is not False \
+            or doc["field_validated"] is not False or not isinstance(doc["hdmi_audio"], bool) \
+            or not isinstance(doc["version"], str) or not 0 < len(doc["version"]) <= 32 \
+            or not (_hex(doc["code"]) and _hex(doc["base"])) or not _int(doc["at"]) \
+            or not (doc["carried_from"] is None or isinstance(doc["carried_from"], str)
+                    and 0 < len(doc["carried_from"]) <= 32) \
+            or not isinstance(doc["player"], dict) or set(doc["player"]) != set(PLAYER_FILES) \
+            or not all(_hex(v) for v in doc["player"].values()):
+        return None, "invalid"
+    return doc, None
+
+
+def owner_check(path, marker=MARKER, uid_ok=None, manifest=MANIFEST, version=VERSION, root="/", verify_files=True,
+                hdmi_audio=False):
+    """-> statut ∈ OWNER_STATUSES ; seul « active » ouvre la lecture (état de porte « owner »). Aucune horloge lue."""
+    doc, err = _owner_doc(path, uid_ok)
+    if err:
+        return err
+    if doc["hdmi_audio"] is not bool(hdmi_audio):
+        return "hdmi_mismatch"
+    base, _ = _base(marker, uid_ok)
+    if base is None or hashlib.sha256(base).hexdigest() != doc["base"]:
+        return "base_changed"
+    code, entries = _delivery(manifest, uid_ok, root, verify_files)
+    if code is None or doc["version"] != version or doc["code"] != code:
+        return "stale"
+    if doc["player"] != player_digests(entries):   # même manifeste, condensés incohérents : jamais écrit ainsi
+        return "invalid"
+    return "active"
+
+
+def owner_document(marker=MARKER, manifest=MANIFEST, hdmi_audio=False, now=None, version=VERSION, uid_ok=None,
+                   root="/", carried_from=None):
+    """Opt-in pour la livraison installée ; OwnerRefused(code) : bad_hdmi, no_field_base, already_promoted,
+    delivery_unverified."""
+    if not isinstance(hdmi_audio, bool):
+        raise OwnerRefused("bad_hdmi")
+    base, _ = _base(marker, uid_ok)
+    if base is None:
+        raise OwnerRefused("no_field_base")
+    if check(marker, uid_ok, manifest, version, root, hdmi_audio=hdmi_audio) == "promoted":
+        raise OwnerRefused("already_promoted")
+    code, entries = _delivery(manifest, uid_ok, root, True)
+    if code is None:
+        raise OwnerRefused("delivery_unverified")
+    return {"kind": OWNER_KIND, "owner_opt_in": True, "trial": False, "promoted": False, "field_validated": False,
+            "hdmi_audio": hdmi_audio, "version": version, "code": code, "base": hashlib.sha256(base).hexdigest(),
+            "player": player_digests(entries), "at": int(time.time() if now is None else now),
+            "carried_from": carried_from}
+
+
+def _owner_store(path, doc, uid, gid):
+    from .fsutil import atomic_write_path
+    atomic_write_path(path, json.dumps(doc, sort_keys=True) + "\n", mode=0o644, uid=uid, gid=gid)
+
+
+def owner_write(path, marker=MARKER, manifest=MANIFEST, hdmi_audio=False, uid=None, gid=None, uid_ok=None, now=None,
+                root="/", version=VERSION):
+    """Décision explicite du propriétaire (écriture atomique root:root 0644) -> (doc, écrit?). Un opt-in déjà actif
+    pour cette livraison est laissé tel quel (aucune réécriture)."""
+    if owner_check(path, marker, uid_ok, manifest, version, root, True, hdmi_audio) == "active":
+        return _owner_doc(path, uid_ok)[0], False
+    doc = owner_document(marker, manifest, hdmi_audio, now, version, uid_ok, root)
+    _owner_store(path, doc, uid, gid)
+    return doc, True
+
+
+def owner_carry(path, marker=MARKER, manifest=MANIFEST, hdmi_audio=False, uid=None, gid=None, uid_ok=None, now=None,
+                root="/", version=VERSION):
+    """Report ciblé (opérateur, après une mise à jour vérifiée) d'un opt-in existant -> (doc, écrit?). Refus
+    OwnerRefused : no_owner_opt_in, owner_unsafe, owner_invalid, hdmi_mismatch, base_changed, already_promoted,
+    delivery_unverified, player_changed (avec la liste). Jamais de création : seul owner-enable décide."""
+    old, err = _owner_doc(path, uid_ok)
+    if err:
+        raise OwnerRefused({"missing": "no_owner_opt_in"}.get(err, "owner_" + err))
+    if owner_check(path, marker, uid_ok, manifest, version, root, True, hdmi_audio) == "active":
+        return old, False
+    if old["hdmi_audio"] is not hdmi_audio:
+        raise OwnerRefused("hdmi_mismatch")
+    base, _ = _base(marker, uid_ok)
+    if base is None or hashlib.sha256(base).hexdigest() != old["base"]:
+        raise OwnerRefused("base_changed")
+    doc = owner_document(marker, manifest, hdmi_audio, now, version, uid_ok, root, carried_from=old["version"])
+    changed = sorted(k for k in PLAYER_FILES if old["player"][k] != doc["player"][k])
+    if changed:
+        raise OwnerRefused("player_changed", changed)
+    _owner_store(path, doc, uid, gid)
+    return doc, True
+
+
 def state(marker=MARKER, manifest=MANIFEST, hdmi_audio=False, verify_files=True, trial=None, now=None, uid_ok=None,
-          root="/", version=VERSION):
-    """État commun au service, au contrôleur du lecteur et à la CLI : {gate, promotion, trial}.
-    gate = « promoted » | « trial » (essai actif, field_validated false) | statut de promotion fermé."""
+          root="/", version=VERSION, owner=None):
+    """État commun au service, au contrôleur du lecteur et à la CLI : {gate, promotion, trial, owner}.
+    gate = « promoted » | « trial » (essai actif) | « owner » (opt-in du propriétaire actif) | statut de promotion
+    fermé. Ni l'essai ni l'opt-in ne sont jamais une validation terrain (field_validated false)."""
     p = check(marker, uid_ok, manifest, version, root, verify_files, hdmi_audio)
     t = trial_check(trial or trial_path(marker), marker, uid_ok, manifest, version, root, verify_files, hdmi_audio, now)
-    gate = "promoted" if p == "promoted" else ("trial" if t == "active" else p)
-    return {"gate": gate, "promotion": p, "trial": t}
+    o = owner_check(owner or owner_path(marker), marker, uid_ok, manifest, version, root, verify_files, hdmi_audio)
+    gate = "promoted" if p == "promoted" else ("trial" if t == "active" else ("owner" if o == "active" else p))
+    return {"gate": gate, "promotion": p, "trial": t, "owner": o}
 
 
 def gate_for(cfg, verify_files=True):
     """Porte lue depuis la configuration (même calcul pour opentv.service, opentv-player.service et la CLI)."""
     return state(cfg.playback_marker, cfg.install_manifest, cfg.kiosk_hdmi_audio, verify_files,
-                 trial=cfg.playback_trial)
+                 trial=cfg.playback_trial, owner=cfg.playback_owner)

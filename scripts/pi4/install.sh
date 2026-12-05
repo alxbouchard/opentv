@@ -1029,6 +1029,8 @@ if [ "$ENABLE" = 1 ]; then
   # écrasé par l'installation (opentv-pi playback promote --field-validated, après la validation HDMI réelle).
   # L'essai terrain HDMI borné /etc/opentv/playback-field-trial (opentv-pi playback trial) n'est jamais écrit ici non
   # plus : lié à la version et à la livraison, une nouvelle livraison le rend caduc ; jamais recréé à l'installation.
+  # L'opt-in du propriétaire /etc/opentv/playback-owner-optin (opentv-pi playback owner-enable, sans échéance, jamais
+  # une validation) non plus : absent par défaut (OFF) ; seul l'opérateur le reporte (owner-carry) après la mise à jour.
   # opentv-catalogue-refresh.timer : rafraîchissement quotidien du catalogue (sauté sans /etc/opentv/source.env) ;
   # seule la minuterie est (re)démarrée ici, jamais le passage lui-même (aucune requête pendant l'installation).
   # opentv-catalogue-ratings.service (notes TMDb) n'a pas de section [Install] : tirée par OnSuccess= du
@@ -1113,6 +1115,9 @@ else
 fi
 if [ -e "$(dest /etc/opentv/playback-field-trial)" ] || [ -L "$(dest /etc/opentv/playback-field-trial)" ]; then
   say "« Regarder » : essai terrain HDMI présent (field_validated false), jamais prolongé ni recréé par l'installation ; caduc si cette livraison a changé un fichier livré — sudo /opt/opentv/bin/opentv-pi playback status"
+fi
+if [ -e "$(dest /etc/opentv/playback-owner-optin)" ] || [ -L "$(dest /etc/opentv/playback-owner-optin)" ]; then
+  say "« Regarder » : opt-in du propriétaire présent (field_validated false), jamais réécrit par l'installation ; caduc si cette livraison a changé un fichier livré — report ciblé après vérification : sudo /opt/opentv/bin/opentv-pi playback owner-carry (refusé si un fichier du lecteur a changé : player_changed)"
 fi
 if [ "$PLY_OK" = 1 ]; then
   say "démarrage : image OpenTV (Plymouth, thème opentv) du noyau jusqu'au kiosque, sans arc-en-ciel ni terminal (effectif au prochain redémarrage ; contrôle : sudo /opt/opentv/bin/opentv-boot-check)"

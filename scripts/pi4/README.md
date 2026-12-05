@@ -1100,7 +1100,49 @@ lecture) :
    livraison précédente exacte (`install.sh` de l'archive de cette version) : son manifeste redonne l'empreinte que
    le témoin antérieur promeut, qui redevient `promoted` (ancien lecteur) sans nouvelle promotion — à vérifier avec
    `playback status`, puis Regarder → Retour sur la TV.
-3. `playback demote` retire les DEUX témoins (retrait total : plus de rollback sans nouvelle validation terrain).
+3. `playback demote` retire les témoins — promotion, essai et opt-in du propriétaire (retrait total : plus de
+   rollback sans nouvelle validation terrain).
+
+**Opt-in du propriétaire (0.7.35) — « Regarder » permanent, jamais une validation.** L'essai est borné (24 h) : à son
+échéance « Regarder » disparaît. Ni le renouveler, ni écrire `promote --field-validated` tant que le parcours n'est pas
+prouvé (le Retour à la même carte notamment) ne serait honnête. Le propriétaire peut donc décider, explicitement, de
+garder le bouton sur la livraison installée sans la déclarer validée :
+
+- `/etc/opentv/playback-owner-optin` (root:root 0644) : **absent par défaut (OFF)**, jamais livré, manifesté ni écrit
+  par `install.sh` ; écrit seulement par `sudo opentv-pi playback owner-enable --accept-unvalidated` (sans
+  `--accept-unvalidated` : `owner_ack_required`) ; retiré par `owner-disable` (séance éventuelle fermée si plus
+  aucune porte n'est ouverte), `demote` et `uninstall.sh` (même sans `--purge`) ; masqué pour le pont Muse ;
+- JSON exact `{kind:"owner-watch-opt-in", owner_opt_in:true, trial:false, promoted:false, field_validated:false,
+  hdmi_audio, version, code, base, player, at, carried_from}` — **aucune échéance, aucune horloge lue** (`at` sert
+  seulement à l'audit) ; clé en trop/manquante, type inattendu, `expires` ⇒ `invalid` ;
+- refusé à l'écriture sans **vraie promotion terrain antérieure** (`no_field_base`), si la lecture est déjà promue
+  (`already_promoted`) ou si la livraison n'est pas vérifiable (`delivery_unverified`) ;
+- ouvert (porte `owner`, après `promoted` et `trial`) seulement si : même version, même empreinte de livraison entière
+  (chaque fichier du manifeste revérifié par le service et la CLI ; le contrôleur compare le manifeste root), même
+  opt-in HDMI que dans `opentv.env` (`hdmi_mismatch` sinon, dans les deux sens), promotion antérieure identique octet
+  pour octet (`base_changed` sinon). Une vraie promotion ultérieure ouvre `promoted` et ferme l'opt-in (autre base) ;
+- indépendant de l'essai : `trial`, `trial-end` et l'échéance de l'essai ne le touchent pas ; il ne remplace jamais
+  l'essai exigé par `promote --field-validated` (`field_trial_required`) et `field_validated` reste `false`.
+
+Toutes les autres conditions restent exigées : source approuvée, contrôleur promu et armable, **télécommande physique
+capable ouverte par l'aide des touches** (sortie physique sûre), remise à zéro de démarrage, plein écran du seul
+lecteur. L'interface /tv ne voit qu'`available`. Le défaut connu reste visible : après Retour, la TV peut revenir à
+l'accueil au lieu de la fiche (aucune preuve du Retour à la même carte n'est revendiquée).
+
+**Après une mise à jour** l'opt-in devient `stale` (bouton masqué) : il n'est jamais rouvert par l'installation.
+L'opérateur lance, après l'installation et `playback status`, le report ciblé `sudo opentv-pi playback owner-carry` :
+il réécrit l'opt-in pour la nouvelle livraison vérifiée (`carried_from` = ancienne version) SEULEMENT si l'opt-in
+précédent est sûr et bien formé, même base terrain, même opt-in HDMI, et si **aucun fichier du lecteur n'a changé**
+(`player` : empreinte, dans le manifeste, de chaque fichier requis par la promotion sauf `__init__.py`). Sinon refus
+`player_changed` avec la liste exacte : seule une nouvelle décision explicite (`owner-enable --accept-unvalidated`)
+le rouvre. `owner-carry` ne crée jamais d'opt-in (`no_owner_opt_in`).
+
+```sh
+sudo /opt/opentv/bin/opentv-pi playback status                               # owner, owner_opt_in, gate
+sudo /opt/opentv/bin/opentv-pi playback owner-enable --accept-unvalidated    # gate owner, field_validated false
+sudo /opt/opentv/bin/opentv-pi playback owner-carry                          # après une mise à jour (ciblé)
+sudo /opt/opentv/bin/opentv-pi playback owner-disable                        # révocation
+```
 
 **Diagnostic du retour** (journal d'`opentv.service` seulement ; aucune action, navigation ni nouvelle route).
 L'acquittement existant `playback_home` (inchangé : unique, même `seq`, `ack_ms`) porte en plus, pour une page à jour,
@@ -1765,6 +1807,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.7.35 — « Regarder » permanent par décision du propriétaire.** `sudo opentv-pi playback owner-enable --accept-unvalidated` garde « Regarder » sans échéance sur la livraison installée, après une vraie promotion antérieure, sans jamais la déclarer validée (`field_validated: false`, porte `owner`). Désactivé par défaut ; `owner-disable` le retire ; une mise à jour le rend caduc, `owner-carry` le reporte si aucun fichier du lecteur n'a changé (voir § 6 bis). Rien ne change dans l'extension X (numéro de version seulement), le CEC, la sortie audio ni l'interface.
+
 **0.7.31 — Son des clips mono de l'essai X sur HDMI.** Avec `OPENTV_KIOSK_HDMI_AUDIO=1`, le kiosque sort désormais sur `plug:"hdmi:CARD=vc4hdmiN,DEV=0"` (un seul argument, guillemets littéraux) : la sortie HDMI refusait les flux à 1 voie (« Channels count (1) not available »), et les clips mono de « X · Essai » restaient muets. Sans l'opt-in, rien ne change ; ni volume, ni clips, ni interface, ni lecteur.
 
 **0.7.30 — Essai terrain HDMI de « Regarder ».** Après l'installation, l'opérateur peut ouvrir « Regarder » pour un essai borné (24 h au plus) sur cette livraison exacte, sans le déclarer validé : `opentv-pi playback status` affiche alors `trial` et `field_validated: false`. La promotion reste une étape séparée, après le test réel sur la TV. Rien ne change dans l'extension X ni dans l'interface.
@@ -2098,6 +2142,8 @@ sudo /opt/opentv/uninstall.sh --purge    # + état OpenTV (ambiance Canvas compr
 sudo /opt/opentv/uninstall.sh --purge --forget-wifi   # + profil Wi-Fi opentv-wifi
 sudo systemctl disable --now opentv-kiosk.service     # kiosque seul coupé : console tty1 de retour
 ```
+« Regarder » permanent seul (0.7.35, rollback sans désinstaller) : `sudo /opt/opentv/bin/opentv-pi playback
+owner-disable` (opt-in retiré, séance fermée si plus aucune porte ouverte ; promotion et essai intacts).
 X TV Mode seul (0.7.7, rollback sans désinstaller) : `OPENTV_X_TV=0` dans `/etc/opentv/opentv.env` puis
 `sudo systemctl restart opentv.service opentv-kiosk.service` (§6 sexies).
 Suiveur CEC seul (0.7.6, rollback sans désinstaller) : `OPENTV_CEC_FOLLOWER=0` dans `/etc/opentv/opentv.env` puis

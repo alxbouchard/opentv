@@ -65,13 +65,13 @@ class Fixture(unittest.TestCase):
 class TestTrialMarker(Fixture):
     def test_trial_opens_gate_distinct_from_promotion(self):
         h = self.base()
-        self.assertEqual(self.state(), {"gate": "stale", "promotion": "stale", "trial": "missing"})
+        self.assertEqual(self.state(), {"gate": "stale", "promotion": "stale", "trial": "missing", "owner": "missing"})
         doc = self.trial()
         self.assertEqual(stat.S_IMODE(os.stat(self.t).st_mode), 0o644)
         self.assertEqual((doc["trial"], doc["promoted"], doc["field_validated"], doc["hdmi_audio"]),
                          (True, False, False, True))
         self.assertEqual((doc["base"], doc["expires"] - doc["at"], doc["version"]), (h, 4 * 3600, promotion.VERSION))
-        self.assertEqual(self.state(), {"gate": "trial", "promotion": "stale", "trial": "active"})
+        self.assertEqual(self.state(), {"gate": "trial", "promotion": "stale", "trial": "active", "owner": "missing"})
         self.assertEqual(sha(self.m), h)                          # la promotion antérieure n'est jamais touchée
         self.assertEqual(self.state(hdmi=False)["gate"], "stale")           # opt-in HDMI retiré : fermé
         self.assertEqual(self.tcheck(hdmi=False), "hdmi_off")
@@ -241,7 +241,7 @@ class TestPromotionHdmiBinding(Fixture):
         # même livraison, opt-in HDMI ajouté : promotion d'avant = base d'essai authentique
         write_json(self.m, legacy)
         self.trial()
-        self.assertEqual(self.state(), {"gate": "trial", "promotion": "hdmi_mismatch", "trial": "active"})
+        self.assertEqual(self.state(), {"gate": "trial", "promotion": "hdmi_mismatch", "trial": "active", "owner": "missing"})
 
 
 class TestSameStateServicePlayerCli(Fixture):
@@ -437,7 +437,7 @@ class TestInstallNeverCreatesTrialAndRollback(Root):
         out = self.install(r, script=script_b).stdout.decode()
         self.assertNotIn("essai terrain HDMI présent", out)
         self.assertFalse(os.path.lexists(j(self.TRIAL)))                    # jamais créé par l'installation
-        self.assertEqual(st(), {"gate": "stale", "promotion": "stale", "trial": "missing"})
+        self.assertEqual(st(), {"gate": "stale", "promotion": "stale", "trial": "missing", "owner": "missing"})
         promotion.trial_write(j(self.TRIAL), j(self.PROMO), man, hours=4, hdmi_audio=True, uid_ok=ok, root=r)
         self.assertEqual(st()["gate"], "trial")
         tbytes = read(j(self.TRIAL), "rb")

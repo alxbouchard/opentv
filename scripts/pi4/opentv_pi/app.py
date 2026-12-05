@@ -287,8 +287,8 @@ class App:
             log("source_gate", status=scfg.status, kind=scfg.kind)
         except (sourcemod.SourceError, OSError, ValueError) as e:
             log("source_gate", status="error", error=str(e)[:32])
-        # porte de production : témoin terrain root (livraison entière, relu à chaque sondage) OU essai HDMI borné
-        # « trial » (field_validated false) — même calcul (promotion.gate_for) que le contrôleur et la CLI
+        # porte de production : témoin terrain root (livraison entière, relu à chaque sondage), essai HDMI « trial » ou
+        # opt-in propriétaire « owner » (field_validated false) — même calcul (promotion.gate_for), contrôleur et CLI
         gate = lambda: promotion.gate_for(cfg)["gate"]   # noqa: E731
         # needs_reset : « Regarder » indisponible jusqu'au close_all de démarrage (jamais une séance de ce service) ;
         # handoff_s : attente bornée de la sortie HDMI par le contrôleur (opt-in OPENTV_KIOSK_HDMI_AUDIO=1, sinon 0)

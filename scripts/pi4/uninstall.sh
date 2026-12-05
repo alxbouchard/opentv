@@ -13,7 +13,8 @@
 #                                            échoue — arrêt alors AVANT tout retrait, pour relancer), retire l'écran OpenTV et
 #                                            la condition getty de tty1, rend tty1, retire la promotion
 #                                            terrain de « Regarder » (/etc/opentv/playback-promoted et l'essai
-#                                            /etc/opentv/playback-field-trial), arrête le pont
+#                                            /etc/opentv/playback-field-trial, l'opt-in du propriétaire
+#                                            /etc/opentv/playback-owner-optin), arrête le pont
 #                                            Muse, retire la compatibilité BlueZ notée par OpenTV (ExchangeMTU,
 #                                            drop-in battery) et rend le service musegadget d'origine (démasqué s'il
 #                                            l'avait été). SANS --purge, l'état est CONSERVÉ (inactif, service et code
@@ -554,6 +555,8 @@ PROMO="$(dest /etc/opentv/playback-promoted)"
 if [ -e "$PROMO" ] || [ -L "$PROMO" ]; then act rm -f -- "$PROMO"; say "« Regarder » : promotion retirée"; fi
 TRIAL="$(dest /etc/opentv/playback-field-trial)"   # essai terrain HDMI borné : jamais conservé non plus
 if [ -e "$TRIAL" ] || [ -L "$TRIAL" ]; then act rm -f -- "$TRIAL"; say "« Regarder » : essai terrain retiré"; fi
+OWNER="$(dest /etc/opentv/playback-owner-optin)"   # opt-in du propriétaire : jamais conservé non plus
+if [ -e "$OWNER" ] || [ -L "$OWNER" ]; then act rm -f -- "$OWNER"; say "« Regarder » : opt-in du propriétaire retiré"; fi
 # 2) Wi-Fi temporaire OpenTV arrêté et supprimé AVANT tout retrait de fichier (normal comme --purge) ; argv fixes
 NM="/etc/NetworkManager/system-connections"
 AP_ID="opentv-setup-ap"

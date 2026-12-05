@@ -113,7 +113,7 @@ class TestMediaStatic(unittest.TestCase):
         self.assertEqual(src.count("window.scrollBy("), 6)                      # comme 0.7.14 : aucun défilement ajouté
 
     def test_version_and_docs(self):
-        self.assertEqual(VERSION, "0.7.34")
+        self.assertEqual(VERSION, "0.7.35")
         self.assertEqual(json.loads(read(os.path.join(EXT, "manifest.json")))["version"], VERSION)
         readme = read(os.path.join(PI4, "README.md"))
         agents = read(os.path.join(REPO, "AGENTS.md"))

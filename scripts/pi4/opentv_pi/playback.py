@@ -14,8 +14,9 @@ Disponibilité (`available`) = source approuvée (source.env) ET porte de produc
 de promotion.py, relu à chaque sondage) ET contrôleur joignable qui se dit lui-même promu et armable (télécommande
 physique capable détectée par l'aide des touches) ET remise à zéro de démarrage terminée (`ready`). source.env seul
 ne montre jamais « Regarder ». Une démotion pendant une lecture la ferme (raison `demoted`). La porte est ouverte
-par « promoted » ou par « trial » (essai terrain HDMI borné actif, field_validated false — promotion.OPEN) ; fin ou
-échéance de l'essai pendant une lecture : même fermeture, retour sur la même carte, aucun redémarrage.
+par « promoted », par « trial » (essai terrain HDMI borné actif) ou par « owner » (opt-in du propriétaire sans
+échéance) — jamais une validation terrain (field_validated false), promotion.OPEN ; fin ou échéance de l'essai (sans
+opt-in actif) ou retrait de l'opt-in pendant une lecture : même fermeture, aucun redémarrage.
 """
 import re
 import secrets
@@ -29,7 +30,7 @@ STATES = ("idle", "loading", "playing", "closing", "closed", "unavailable")
 ACTIVE = ("loading", "playing", "closing")
 USER_CLOSE = ("back", "exit", "home", "phone", "tv", "devtools", "agent")
 REASON_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
-GATE_OPEN = ("promoted", "trial")   # = promotion.OPEN : promotion terrain OU essai HDMI actif (jamais validé)
+GATE_OPEN = ("promoted", "trial", "owner")   # = promotion.OPEN : promotion terrain, essai HDMI ou opt-in propriétaire
 MSG_UNAVAILABLE = "Lecture indisponible"
 # Diagnostic du retour (énumérations fermées, jamais de titre/ID/URL/touche) : vue que /tv a RÉELLEMENT rendue au
 # moment de l'acquittement (double RAF) puis une seule fois quelques secondes après ; chemin de la page.

@@ -452,7 +452,7 @@ def cmd_player_daemon(a):
                   # il ne voit donc volontairement pas les mêmes octets que le manifeste à ce chemin. Le service
                   # OpenTV et la CLI vérifient chaque fichier ; le contrôleur indépendant compare le témoin root au
                   # hash du manifeste root (une mise à jour change ce hash), sans revalider les chemins masqués.
-                  # promotion OU essai terrain HDMI actif (promotion.OPEN), même calcul que le service
+                  # promotion, essai HDMI actif ou opt-in propriétaire (promotion.OPEN), même calcul que le service
                   gate=lambda: promotion.gate_for(cfg, verify_files=False)["gate"] in promotion.OPEN,
                   keys_ok=lambda: keys_ping(cfg.player_keys_socket, server_uids=keys_uids),
                   keys_kw={"path": cfg.player_keys_socket, "server_uids": keys_uids})
@@ -559,8 +559,9 @@ def _close_player(cfg, reason):
 def _playback_view(cfg, src=None):
     from . import promotion
     st = promotion.gate_for(cfg)
-    out = {"ok": True, "promotion": st["promotion"], "trial": st["trial"], "gate": st["gate"],
-           "field_validated": st["promotion"] == "promoted", "hdmi_audio": cfg.kiosk_hdmi_audio}
+    out = {"ok": True, "promotion": st["promotion"], "trial": st["trial"], "owner": st["owner"], "gate": st["gate"],
+           "field_validated": st["promotion"] == "promoted", "owner_opt_in": st["owner"] == "active",
+           "hdmi_audio": cfg.kiosk_hdmi_audio}
     exp = promotion.trial_expires(cfg.playback_trial) if st["trial"] not in ("missing", "unsafe", "invalid") else None
     if exp is not None:
         out["trial_expires_at"] = exp
@@ -569,11 +570,42 @@ def _playback_view(cfg, src=None):
     return out
 
 
+def _owner_action(a, cfg, hdmi):
+    """owner-enable | owner-carry | owner-disable (root) : opt-in du propriétaire, jamais une validation terrain."""
+    from . import promotion
+    if a.action == "owner-disable":
+        removed = promotion.remove(cfg.playback_owner)
+        closed = None
+        if promotion.gate_for(cfg)["gate"] not in promotion.OPEN:   # séance éventuelle fermée tout de suite
+            closed = _close_player(cfg, "owner_disabled")
+        log("playback_owner_disabled", removed=removed, closed=closed)
+        return _out(dict(_playback_view(cfg), removed=removed, session_closed=closed))
+    if a.action == "owner-enable" and not a.accept_unvalidated:
+        return _out({"ok": False, "error": "owner_ack_required",
+                     "hint": "décision du propriétaire : Regarder gardé SANS validation terrain (field_validated "
+                             "false) ; ajouter --accept-unvalidated"}, 2)
+    fn = promotion.owner_write if a.action == "owner-enable" else promotion.owner_carry
+    try:
+        doc, wrote = fn(cfg.playback_owner, cfg.playback_marker, manifest=cfg.install_manifest, hdmi_audio=hdmi,
+                        uid=0, gid=0)
+    except promotion.OwnerRefused as e:
+        out = {"ok": False, "error": str(e)[:32], "owner": promotion.gate_for(cfg)["owner"]}
+        if e.changed:
+            out.update(player_changed=e.changed, hint="fichiers du lecteur modifiés : nouvelle décision explicite "
+                                                      "(owner-enable --accept-unvalidated) ou validation terrain")
+        return _out(out, 1)
+    log("playback_owner_" + ("enabled" if a.action == "owner-enable" else "carried"), written=wrote,
+        carried_from=doc["carried_from"])
+    return _out(dict(_playback_view(cfg), written=wrote, carried_from=doc["carried_from"]))
+
+
 def cmd_playback(a):
     """Porte de production de « Regarder » : status (lecture seule), promote (root, après validation terrain), demote
     (root : témoins retirés PUIS séance en cours fermée côté contrôleur), trial (root : essai terrain HDMI borné,
     field_validated false, sur une vraie promotion antérieure), trial-end (root : retire l'essai seul, la promotion
-    antérieure reste intacte pour un rollback). Témoins et manifeste : root seulement."""
+    antérieure reste intacte pour un rollback), owner-enable / owner-carry / owner-disable (root : opt-in du
+    propriétaire sans échéance, field_validated false, sur une vraie promotion antérieure ; voir promotion.py).
+    Témoins et manifeste : root seulement."""
     from . import promotion
     from . import source as sourcemod
     cfg = config.Config.load(a.env)
@@ -584,6 +616,8 @@ def cmd_playback(a):
         return _out({"ok": False, "error": "root_required"}, 2)
     # opt-in HDMI exigé dans le FICHIER de configuration des unités (jamais seulement dans l'environnement de la CLI)
     hdmi = cfg.kiosk_hdmi_audio and config.read_env_file(a.env).get("OPENTV_KIOSK_HDMI_AUDIO") == "1"
+    if a.action.startswith("owner-"):
+        return _owner_action(a, cfg, hdmi)
     if a.action == "trial":
         try:
             doc = promotion.trial_write(cfg.playback_trial, cfg.playback_marker, manifest=cfg.install_manifest,
@@ -617,9 +651,11 @@ def cmd_playback(a):
         return _out(_playback_view(cfg))
     removed = promotion.remove(cfg.playback_marker)
     trial_removed = promotion.remove(cfg.playback_trial)
+    owner_removed = promotion.remove(cfg.playback_owner)
     closed = _close_player(cfg, "demoted")   # le contrôleur et le service relisent aussi la porte
-    log("playback_demoted", removed=removed, trial_removed=trial_removed, closed=closed)
-    return _out(dict(_playback_view(cfg), removed=removed, trial_removed=trial_removed, session_closed=closed))
+    log("playback_demoted", removed=removed, trial_removed=trial_removed, owner_removed=owner_removed, closed=closed)
+    return _out(dict(_playback_view(cfg), removed=removed, trial_removed=trial_removed, owner_removed=owner_removed,
+                     session_closed=closed))
 
 
 CATALOGUE_UNIT_TIMEOUT_S = 330   # > TimeoutStartSec=300 de opentv-catalogue-refresh.service (oneshot attendu)
@@ -906,10 +942,15 @@ def build_parser():
     sub.add_parser("x-probe", help="(root) X TV canari : dernière sonde de l'extension sur /tv et x.com (battement, "
                                    "mode, compteurs de touches par classe ; mémoire du service, TTL court)")
     pb = sub.add_parser("playback", help="porte de production de « Regarder » : status | promote | demote | trial | "
-                                         "trial-end (essai terrain HDMI borné, jamais une promotion)")
-    pb.add_argument("action", choices=("status", "promote", "demote", "trial", "trial-end"))
+                                         "trial-end (essai terrain HDMI borné, jamais une promotion) | owner-enable "
+                                         "| owner-carry | owner-disable (opt-in du propriétaire sans échéance, "
+                                         "jamais une validation terrain)")
+    pb.add_argument("action", choices=("status", "promote", "demote", "trial", "trial-end", "owner-enable",
+                                       "owner-carry", "owner-disable"))
     pb.add_argument("--field-validated", action="store_true",
                     help="(promote) confirme la validation HDMI réelle Regarder -> lecture -> Retour même carte")
+    pb.add_argument("--accept-unvalidated", action="store_true",
+                    help="(owner-enable) décision du propriétaire : garder Regarder sans validation terrain")
     pb.add_argument("--hours", type=int, default=None,
                     help="(trial) durée de l'essai, 1 à 24 h, obligatoire ; refus sans vraie promotion antérieure")
     pb.add_argument("--env", default=config.ENV_FILE)
