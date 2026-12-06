@@ -39,7 +39,8 @@ class MonoClock:
 class Owner:
     """Fichiers du propriétaire + faux X. `secret` : client confidentiel (Basic) comme l'app « Web App » conseillée."""
 
-    def __init__(self, tc, lb, pki, *, features=None, secret=True):
+    def __init__(self, tc, lb, pki, *, features=None, secret=True, tailnet=None):
+        """`tailnet=(IPv4 Pi, IPv4 téléphone)` FICTIVES (lb.TS_*) : mode explicite `tailscale_ipv4`."""
         self.lb, self.pki = lb, pki
         self.dir = tempfile.mkdtemp(prefix="otvxown", dir="/tmp")
         os.chmod(self.dir, 0o700)
@@ -61,11 +62,15 @@ class Owner:
         self.x.oauth._issue = issue
         cert, key = pki.certs[lb.TV_HOST]
         self.cert, self.key = self._copy(cert, "tls.pem"), self._copy(key, "tls.key")
-        cfg = {"version": 1, "client_id": lb.CLIENT_ID, "redirect_uri": self.redirect, "callback_bind": "127.0.0.1",
+        self.bind = tailnet[0] if tailnet else "127.0.0.1"
+        cfg = {"version": 1, "client_id": lb.CLIENT_ID, "redirect_uri": self.redirect, "callback_bind": self.bind,
                "callback_port": self.cbport, "tls_cert_file": self.cert, "tls_key_file": self.key,
                "state_dir": self.state, "features": dict(features or {"offline_access": True})}
+        if tailnet:
+            cfg.update(callback_mode="tailscale_ipv4", callback_peer_ipv4=tailnet[1])
         if secret:
             cfg["client_secret_file"] = self._write("client-secret", lb.CLIENT_SECRET.encode())
+        self.cfg = cfg
         self.config = self._write("x-account.json", json.dumps(cfg).encode())
         self.pins = {"x.com": self.x.port, "api.x.com": self.x.port, lb.TV_HOST: self.cbport}
         self.cctx = pki.client_context()
@@ -81,6 +86,11 @@ class Owner:
         with open(src, "rb") as f:
             return self._write(name, f.read())
 
+    def rewrite(self, cfg):
+        """Remplace x-account.json (0600) par `cfg` (refus de configuration)."""
+        os.unlink(self.config)
+        self.config = self._write("x-account.json", json.dumps(cfg).encode())
+
     def transport(self):
         """Le VRAI UrllibTransport, résolution épinglée sur la boucle locale (seule couture de test)."""
         return self.lb.real_transport({"api.x.com": self.x.port}, self.cctx)
@@ -94,14 +104,18 @@ class Owner:
                         json.dumps({"version": 1, "api_enabled": True, "max_requests_per_utc_day": n}).encode())
 
     # ------------------------------------------------------------------ le téléphone
-    def phone(self, authorize_url):
+    def phone(self, authorize_url, src=None):
         """Le navigateur du téléphone : ouvre l'URL du QR chez (le faux) X, suit la redirection vers le callback.
+        `src` : IPv4 source du téléphone sur le tailnet fictif (callback vers `self.bind`).
         -> (statut X, statut callback | exception, texte de la page du callback)."""
         st, h, _ = self.lb.phone_get(authorize_url, self.pins, self.cctx)
         if st != 302:
             return st, None, ""
         try:
-            st2, _, body = self.lb.phone_get(h["location"], self.pins, self.cctx)
+            if src is None:
+                st2, _, body = self.lb.phone_get(h["location"], self.pins, self.cctx)
+            else:
+                st2, _, body = self.lb.sourced_get(h["location"], src, self.bind, self.cctx)
         except OSError as e:
             return st, e, ""
         return st, st2, body.decode("utf-8", "replace")
@@ -110,7 +124,7 @@ class Owner:
         s = socket.socket()
         s.settimeout(1)
         try:
-            return s.connect_ex(("127.0.0.1", self.cbport)) == 0
+            return s.connect_ex((self.bind, self.cbport)) == 0
         finally:
             s.close()
 

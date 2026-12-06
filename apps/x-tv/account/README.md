@@ -141,6 +141,10 @@ demande (au callback et au sondage) ; code de plus de 30 s refusé par X ; refre
 remise à zéro UTC, retrait immédiat) ; listes positives d’egress ; action Enregistrer confirmée par la chaîne HTTPS et
 refusée sans requête faute de budget ; J’aime refusé ; gardes des routes télé ; port de callback occupé ; stockage
 (dépôt, 0755, 0644, lien symbolique) ; chargeur de configuration ; prédicats réseau.
+`tests/test_callback_tailscale.py` (mode `tailscale_ipv4`, IPv4 fictives) : couple exact et refus partiels/hybrides,
+filtre de source avant la poignée TLS sur un vrai serveur en boucle locale, et chaîne complète QR → faux X → callback
+depuis la seule source admise → échange PKCE → fermeture, exécutée seulement si 100.64.0.10/.20/.30 sont locales
+(conteneur Linux `--network none`, adresses ajoutées à `lo`), sautée sinon avant toute connexion.
 
 **Non prouvé ici** : comportement du vrai serveur X, du vrai consentement et du vrai compte ; coût réel ; acceptation
 par X de la `redirect_uri` choisie ; résolution LAN du nom sur le téléphone (voir prérequis 3). Ce banc ne valide
@@ -175,6 +179,14 @@ Exemple de `x-account.json` (hors dépôt, 0600) :
  "tls_cert_file": "/etc/opentv/x/tls/fullchain.pem", "tls_key_file": "/etc/opentv/x/tls/privkey.pem",
  "state_dir": "/var/lib/opentv-x", "features": {"offline_access": true}}
 ```
+
+Mode explicite optionnel `tailscale_ipv4` (téléphone sur le tailnet) : ajouter `"callback_mode": "tailscale_ipv4"`
+et `"callback_peer_ipv4": "<IPv4 Tailscale du téléphone>"`, avec `"callback_bind": "<IPv4 Tailscale de l’hôte>"`.
+Deux IPv4 littérales canoniques, distinctes, dans 100.64.0.0/10 (hors adresses de service de Tailscale) ; jamais un
+nom, un CIDR, une liste ni une IPv6. Le listener écoute sur cette seule adresse et ferme, avant la poignée de main TLS,
+toute connexion dont la source n’est pas exactement le téléphone (ni boucle locale, ni LAN). Clé seule, autre valeur
+ou mélange (écoute LAN/boucle locale/IPv6) : refus de démarrer. Sans ces clés, le mode historique est inchangé ; son
+filtre `source_allowed` refuse toujours 100.64.0.0/10. Même `redirect_uri`, `Host`, chemin, TLS et OAuth PKCE.
 
 Lancer : `python3 -I apps/x-tv/account/host.py --config /etc/opentv/x/x-account.json`. Le serveur refuse de démarrer
 si un fichier est mal protégé, dans un dépôt, ou si la configuration n’est pas exacte. Le CLI historique

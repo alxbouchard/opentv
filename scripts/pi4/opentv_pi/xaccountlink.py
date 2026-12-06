@@ -3,7 +3,8 @@
 `build(cfg, log)` est appelé UNE fois par `App` au démarrage du service. Il ne fait rien (None, « not_configured »)
 tant que OPENTV_X_TV=1 + OPENTV_X_ACCOUNT=1 ne sont pas posés ET que la configuration du propriétaire n'existe pas
 (OPENTV_X_ACCOUNT_CONFIG, défaut /etc/opentv/x-account/x-account.json). Sinon il compose, sans les modifier :
-  AccountManager (OAuth 2.0 PKCE S256, QR -> téléphone -> callback HTTPS sur le LAN, ouvert SEULEMENT pendant une
+  AccountManager (OAuth 2.0 PKCE S256, QR -> téléphone -> callback HTTPS sur le LAN, ou en mode explicite
+  `tailscale_ipv4` sur UNE IPv4 Tailscale de la Pi pour UNE IPv4 source exacte, ouvert SEULEMENT pendant une
   demande) + ApiBudget (ZÉRO requête API sans x-api-budget.json du propriétaire) + XOfficialProvider sur
   BudgetedTransport -> UrllibTransport (HTTPS api.x.com:443) + AccountGateway, derrière `x_account.tv.TvAccount`.
 Toute configuration inexacte (droits, propriétaire, dépôt Git, certificat, clés JSON) => aucun adaptateur, état
@@ -96,7 +97,8 @@ def build(cfg, log, transport=None, require_flags=True):
         tls = (c["tls_cert_file"], c["tls_key_file"])
         m["server_tls_context"](*tls)                   # échoue tôt : certificat/clé absents, mal protégés
         listener = m["CallbackListener"](c["callback_bind"], c["callback_port"],
-                                         lambda: m["server_tls_context"](*tls), c["settings"])
+                                         lambda: m["server_tls_context"](*tls), c["settings"],
+                                         peer_ipv4=c["callback_peer_ipv4"])
         real = transport if transport is not None else m["UrllibTransport"]()
         ctx = m["compose"](c["settings"], state_dir=c["state_dir"], api_transport=real, oauth_transport=real,
                            listener=listener)

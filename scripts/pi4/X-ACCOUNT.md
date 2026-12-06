@@ -56,7 +56,9 @@ requêtes bloquées ») : à confirmer au premier refus réel.
   accusé, voir plus bas), expirée (10 min) ou **abandonnée** (la page n'a plus interrogé le service depuis 15 s :
   page figée, ou kiosque relancé par le filet du Retour faute d'accusé). Il n'accepte que le
   chemin exact, le `Host` exact et une source privée. Aucun autre service n'est exposé. Le compte n'est jamais lisible
-  depuis le LAN.
+  depuis le LAN. En mode explicite `tailscale_ipv4` (voir « Variante Tailscale IPv4 »), ce même port écoute sur
+  **une** IPv4 Tailscale exacte de la Pi et n'accepte qu'**une** IPv4 source exacte (le téléphone) : ni boucle
+  locale, ni LAN, ni autre appareil du tailnet, refus à l'acceptation avant la poignée de main TLS.
 - Fichiers : configuration et secrets dans `/etc/opentv/x-account/` (dossier root:opentv 0750, fichiers opentv 0600).
   L'état privé (jetons, budget, compteur) est dans `/var/lib/opentv/x-account/` (opentv 0700). Ces deux dossiers sont
   créés par `tmpfiles`. Le service refuse tout fichier mal protégé, d'un autre propriétaire, lié symboliquement ou
@@ -117,6 +119,34 @@ politique** n'est fait. Mesure sur Chromium 156 Debian, pas sur le Chromium de l
    `/etc/opentv/x-account/` (JSON, secret, certificat, clé) et `state_dir` dans `/var/lib/opentv/x-account` : ce sont
    les seuls arbres masqués aux sept unités sœurs (voir « Fichiers » plus haut). Un chemin absolu en 0600 ailleurs est
    accepté par le service et la commande mais ne suffit pas à l'isoler.
+   **Variante Tailscale IPv4 (optionnelle, mode explicite).** Si le téléphone joint la Pi par son tailnet plutôt que
+   par le Wi-Fi, `x-account.json` porte **en plus** les deux clés suivantes, et `callback_bind` devient l'IPv4
+   Tailscale de la Pi (valeurs privées, uniquement dans ce fichier sur la Pi, jamais dans le dépôt) :
+
+   ```json
+   {"callback_mode": "tailscale_ipv4",
+    "callback_bind": "<IPv4 Tailscale de la Pi>",
+    "callback_peer_ipv4": "<IPv4 Tailscale du téléphone>"}
+   ```
+
+   - `callback_mode` vaut exactement `"tailscale_ipv4"` ; absent = mode historique inchangé (IP LAN, sources
+     privées). `callback_mode` sans `callback_peer_ipv4` (ou l'inverse), une autre valeur, ou un mélange (écoute
+     LAN, boucle locale ou IPv6 avec ce mode) ⇒ `config_refused`, journalisé par type d'erreur seulement.
+   - Les deux valeurs sont des IPv4 **littérales**, écrites canoniquement, **distinctes**, dans 100.64.0.0/10
+     (hors 100.64.0.0, 100.127.255.255, 100.100.100.100 et 100.115.92.0/23, adresses de service de Tailscale).
+     Jamais un nom, un CIDR, une liste ni une IPv6. Une seule source : un autre appareil du même tailnet, la Pi
+     elle-même, la boucle locale et le LAN sont refusés **avant** la poignée de main TLS (aucun octet TLS émis).
+   - Le reste ne change pas : même `redirect_uri` (nom DNS + port 8443 + `/x/oauth/callback`), même `Host` exact,
+     même certificat publiquement reconnu pour ce nom, même OAuth PKCE S256, `state` unique, fermeture du port dès
+     la demande consommée/annulée/expirée/abandonnée. Le nom de la `redirect_uri` doit résoudre, **sur le
+     téléphone**, vers l'IPv4 Tailscale de la Pi.
+   - L'IPv4 Tailscale de la Pi doit être attribuée quand on appuie sur **Connecter** (`tailscaled` actif) ; sinon
+     l'écran dit « n'a pas pu s'ouvrir… rien n'a été envoyé » (`callback_unavailable`). Si l'une des deux adresses
+     change dans la console Tailscale, corriger le fichier puis redémarrer `opentv.service`.
+   - OpenTV ne configure pas Tailscale : avec `--shields-up`, le nœud refuse toute connexion entrante du tailnet. Une
+     ouverture limitée à ce port et à ce téléphone (règles d'accès du tailnet) reste à faire et à vérifier par le
+     propriétaire ; ce filtre applicatif ne la remplace pas.
+
 4. **Activer la tuile** : `OPENTV_X_ACCOUNT=1` (avec `OPENTV_X_TV=1`) dans `/etc/opentv/opentv.env`, puis
    `sudo systemctl restart opentv.service`. Ensuite, sur la télé : tuile X → Connecter → scanner → accepter.
 5. **Budget (seulement si Alex accepte la dépense)** : crédits et **plafond de dépense** dans la console X, puis
@@ -189,8 +219,17 @@ le vrai client TLS épinglé.
 seulement), le consentement refusé, les refus de X (402, `usage-capped`, 429, 403, 500 ; une seule requête,
 aucune reprise), la liste fermée de la vue, les portes POST et la commande `x-account`.
 
+Mode `tailscale_ipv4` (`tests/test_x_account_link.py::TestTailscaleFactory`, et `TestTailscaleFactoryNetwork` dans
+un conteneur Linux `--network none` qui attribue des IPv4 **fictives** 100.64.0.10/.20/.30 à `lo` ; ailleurs cette
+classe est sautée avant toute connexion) : la vraie fabrique lie le listener au couple exact ; configuration
+partielle, inconnue ou hybride ⇒ `config_refused` (type seulement, aucune adresse journalisée) ; adresse non
+attribuée ⇒ `callback_unavailable`, rien envoyé ; sur le tailnet fictif, seule la source exacte obtient le
+ServerHello et relie le compte (autre appareil, la Pi, boucle locale : connexion fermée sans octet, aucun échange de
+jeton), Host et chemin exacts, port refermé après usage. Banc du compte : `apps/x-tv/account/tests/test_callback_tailscale.py`.
+
 Non vérifié : vrai serveur et vrai consentement X, acceptation de la `redirect_uri` par X, résolution DNS LAN et
-certificat sur le téléphone d'Alex, coût réel, télécommande Samsung physique, Chromium de la Pi, sortie HDMI.
+certificat sur le téléphone d'Alex, vrai tailnet (adresses réelles, règles d'accès, `--shields-up`, résolution du nom
+vers l'IPv4 Tailscale sur l'iPhone), coût réel, télécommande Samsung physique, Chromium de la Pi, sortie HDMI.
 
 ## Retour physique Samsung (KEY_EXIT 174) dans le mode compte
 

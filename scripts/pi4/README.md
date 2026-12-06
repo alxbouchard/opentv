@@ -1807,6 +1807,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.7.36 — Callback X par IPv4 Tailscale stricte (optionnel, désactivé par défaut).** Le compte X (`OPENTV_X_ACCOUNT`, toujours OFF au salon) accepte un mode explicite `"callback_mode": "tailscale_ipv4"` dans `x-account.json` : le retour HTTPS écoute sur UNE IPv4 Tailscale exacte de la Pi (`callback_bind`) et n'accepte qu'UNE IPv4 source exacte (`callback_peer_ipv4`, le téléphone), refus à l'acceptation avant la poignée TLS ; ni CIDR, ni liste, ni boucle locale/LAN dans ce mode ; configuration partielle ou hybride ⇒ `config_refused`. Sans ces clés, rien ne change (le mode historique refuse toujours 100.64.0.0/10). Même `redirect_uri`, `Host`, chemin, TLS et OAuth PKCE. Aucun fichier du lecteur (« Regarder ») modifié : `owner-carry` reste applicable. Détails : [X-ACCOUNT.md](X-ACCOUNT.md).
+
 **0.7.35 — « Regarder » permanent par décision du propriétaire.** `sudo opentv-pi playback owner-enable --accept-unvalidated` garde « Regarder » sans échéance sur la livraison installée, après une vraie promotion antérieure, sans jamais la déclarer validée (`field_validated: false`, porte `owner`). Désactivé par défaut ; `owner-disable` le retire ; une mise à jour le rend caduc, `owner-carry` le reporte si aucun fichier du lecteur n'a changé (voir § 6 bis). Rien ne change dans l'extension X (numéro de version seulement), le CEC, la sortie audio ni l'interface.
 
 **0.7.31 — Son des clips mono de l'essai X sur HDMI.** Avec `OPENTV_KIOSK_HDMI_AUDIO=1`, le kiosque sort désormais sur `plug:"hdmi:CARD=vc4hdmiN,DEV=0"` (un seul argument, guillemets littéraux) : la sortie HDMI refusait les flux à 1 voie (« Channels count (1) not available »), et les clips mono de « X · Essai » restaient muets. Sans l'opt-in, rien ne change ; ni volume, ni clips, ni interface, ni lecteur.
@@ -2130,7 +2132,8 @@ des boutons. Sans configuration du propriétaire (`/etc/opentv/x-account/`), l'�
 Retour arrière : `OPENTV_X_ACCOUNT=0` puis `sudo systemctl restart opentv.service` (profil et session x.com jamais
 touchés). Retour Samsung court : relayé à la page et traité dans X (détail → fil, QR → Annuler…) ; la relance du
 kiosque n'est que le secours sans accusé ; Retour tenu : OpenTV. Désinstallation : compte X conservé sans `--purge`,
-supprimé avec, jamais révoqué chez X. Prérequis exacts, contrats, tests et limites : [X-ACCOUNT.md](X-ACCOUNT.md).
+supprimé avec, jamais révoqué chez X. Téléphone sur le tailnet : mode explicite `tailscale_ipv4` (une IPv4 Tailscale de
+la Pi, une seule IPv4 source, 0.7.36). Prérequis exacts, contrats, tests et limites : [X-ACCOUNT.md](X-ACCOUNT.md).
 
 ## 7. Retour arrière
 

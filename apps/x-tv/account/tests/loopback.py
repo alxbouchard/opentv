@@ -134,6 +134,73 @@ def phone_get(url, pins, ctx, headers=None):
         conn.close()
 
 
+# ------------------------------------------------------------------------------------------------ IPv4 Tailscale FICTIVES
+# Adresses de fixture (100.64.0.0/10), jamais celles d'un vrai appareil. Les tests réseau du mode `tailscale_ipv4` ne
+# s'exécutent que si ces trois adresses sont LOCALES (ex. conteneur Linux `--network none` qui les ajoute à `lo`) :
+# toute connexion reste alors sur l'interface de bouclage. Ailleurs ils sont sautés AVANT toute connexion.
+TS_PI, TS_PHONE, TS_OTHER = "100.64.0.10", "100.64.0.20", "100.64.0.30"
+TS_ABSENT = "100.64.0.99"            # jamais configurée : l'écoute doit échouer (callback_unavailable)
+TS_FIXTURE = (TS_PI, TS_PHONE, TS_OTHER)
+
+
+def addresses_local(addrs=TS_FIXTURE) -> bool:
+    """Vrai si chaque adresse est attribuée à cette machine (bind seulement, aucun paquet émis)."""
+    for a in addrs:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind((a, 0))
+        except OSError:
+            return False
+        finally:
+            s.close()
+    return True
+
+
+class SourcedHTTPSConnection(http.client.HTTPSConnection):
+    """Le téléphone sur le tailnet : connexion vers `dst` depuis l'adresse source `src`, certificat vérifié pour le
+    nom de l'URL (SNI réel). Jamais de DNS."""
+    src = dst = None
+
+    def connect(self):
+        sock = socket.create_connection((self.dst, self.port), self.timeout, source_address=(self.src, 0))
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+def sourced_get(url, src, dst, ctx, headers=None):
+    """GET depuis l'IPv4 source `src` vers l'IPv4 `dst` (port de l'URL), Host = nom:port de l'URL."""
+    u = urllib.parse.urlsplit(url)
+    cls = type("Sourced", (SourcedHTTPSConnection,), {"src": src, "dst": dst})
+    conn = cls(u.hostname, u.port or 443, context=ctx, timeout=10)
+    try:
+        conn.request("GET", u.path + ("?" + u.query if u.query else ""), headers=dict(headers or {}))
+        r = conn.getresponse()
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
+    finally:
+        conn.close()
+
+
+def raw_bytes_from(src, dst, port, timeout=3.0) -> bytes:
+    """Connexion TCP brute depuis `src` + ClientHello réel : renvoie les octets reçus du serveur (b'' si fermé sans
+    réponse). Une source refusée avant la poignée de main TLS ne reçoit AUCUN octet (pas de ServerHello)."""
+    s = socket.create_connection((dst, port), timeout, source_address=(src, 0))
+    try:
+        hello = ssl.MemoryBIO()
+        out = ssl.MemoryBIO()
+        obj = ssl.create_default_context().wrap_bio(hello, out, server_hostname=TV_HOST)
+        try:
+            obj.do_handshake()
+        except ssl.SSLWantReadError:
+            pass
+        s.sendall(out.read())
+        s.settimeout(timeout)
+        try:
+            return s.recv(4096)
+        except (ConnectionError, socket.timeout):
+            return b""
+    finally:
+        s.close()
+
+
 # ------------------------------------------------------------------------------------------------ faux X (TLS)
 def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()

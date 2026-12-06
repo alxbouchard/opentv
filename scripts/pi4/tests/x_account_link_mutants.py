@@ -2,6 +2,8 @@
 
     python3 scripts/pi4/tests/x_account_link_mutants.py            # gardes du service (sans navigateur)
     python3 scripts/pi4/tests/x_account_link_mutants.py --browser  # + mutants de la page (Chromium, sous le verrou)
+    python3 scripts/pi4/tests/x_account_link_mutants.py --tailnet  # + chaîne réseau tailscale_ipv4 (IPv4 FICTIVES
+                                                                   #   attribuées à lo : conteneur Linux seulement)
 
 Chaque mutant est appliqué à une COPIE jetable du dépôt (sans .git), jamais au dépôt. Une copie NON mutée passe
 d'abord (témoin) : sinon les résultats ne sont pas interprétables.
@@ -31,6 +33,20 @@ SERVICE = [
     (PI4 + "opentv_pi/xaccountlink.py", "drapeaux exigés au démarrage", "if require_flags and not (", "if False and not ("),
     (PI4 + "opentv_pi/xaccountlink.py", "refus du fil : code conservé",
      "            raise xaccount.Refused(e.code) from None", "            raise xaccount.AuthRequired() from None"),
+    (ACC + "callback.py", "tailscale : source exacte du téléphone",
+     "            return peer_allowed(client_address[0], self.peer)", "            return True"),
+    (ACC + "callback.py", "tailscale : pas de repli sur les sources privées",
+     "        if self.peer is not None:\n            return peer_allowed", "        if False:\n            return peer_allowed"),
+    (ACC + "callback.py", "tailscale : couple d'adresses distinctes", "    if local == remote:", "    if False:"),
+    (ACC + "callback.py", "tailscale : IPv4 du tailnet seulement", "    if (ip not in TAILNET_V4 or ", "    if (False or "),
+    (ACC + "callback.py", "tailscale : couple transmis au serveur", "self.settings, self.rate, self.peer)",
+     "self.settings, self.rate)"),
+    (ACC + "assembly.py", "tailscale : configuration partielle refusée",
+     'cfg.get("callback_mode") != TAILSCALE_IPV4 or "callback_peer_ipv4" not in cfg', "False"),
+    (ACC + "assembly.py", "tailscale : écoute hybride refusée au chargement",
+     '        tailscale_pair(cfg.get("callback_bind"), cfg["callback_peer_ipv4"])\n', ""),
+    (PI4 + "opentv_pi/xaccountlink.py", "tailscale : la fabrique transmet la source",
+     'peer_ipv4=c["callback_peer_ipv4"])', "peer_ipv4=None)"),
     (ACC + "tv.py", "402 = crédits", "    if status == 402 or problem in _CREDIT_PROBLEMS:", "    if False:"),
     (ACC + "tv.py", "budget fermé : aucun refresh avant", "        why = self._budget_refusal()\n        if why:\n"
      "            raise FeedRefused(why)", "        why = None"),
@@ -55,18 +71,37 @@ def copy(d):
     return dst
 
 
-FAST = ["tests.test_x_account_link." + c for c in ("TestFactory", "TestAccountFlow", "TestRoutesGates", "TestCli")]
+FAST = ["tests.test_x_account_link." + c for c in ("TestFactory", "TestAccountFlow", "TestRoutesGates", "TestCli",
+                                                  "TestTailscaleFactory")]
+# Callback (prédicats, chargeur, filtre avant la poignée TLS) : banc du compte, lancé depuis apps/x-tv/account.
+ACCOUNT_FAST = ["tests.test_callback_tailscale." + c for c in ("Predicates", "Loader", "BeforeHandshake",
+                                                                "AbsentAddress")]
+# Chaîne réseau du mode tailscale_ipv4 (`--tailnet`) : conteneur Linux avec les IPv4 fictives attribuées à lo.
+TAILNET = ["tests.test_x_account_link.TestTailscaleFactoryNetwork"]
+ACCOUNT_TAILNET = ["tests.test_callback_tailscale.TailnetEndToEnd"]
 
 
-def run(dst, browser):
-    targets = ["tests.test_x_account_link.TestXAccountLinkBrowser"] if browser else FAST
+def _unittest(cwd, targets):
     try:
-        r = subprocess.run([sys.executable, "-m", "unittest", *targets], cwd=os.path.join(dst, "scripts", "pi4"),
-                           capture_output=True, text=True, timeout=600)
+        r = subprocess.run([sys.executable, "-m", "unittest", *targets], cwd=cwd, capture_output=True, text=True,
+                           timeout=600)
     except subprocess.TimeoutExpired:
         return False, "délai"
     tail = (r.stderr or "").strip().splitlines()
     return r.returncode == 0 and "skipped" not in (tail[-1] if tail else ""), tail[-1] if tail else ""
+
+
+def run(dst, browser):
+    if browser:
+        return _unittest(os.path.join(dst, "scripts", "pi4"), ["tests.test_x_account_link.TestXAccountLinkBrowser"])
+    tailnet = "--tailnet" in sys.argv
+    for cwd, targets in ((os.path.join(dst, "scripts", "pi4"), FAST + (TAILNET if tailnet else [])),
+                         (os.path.join(dst, "apps", "x-tv", "account"), ACCOUNT_FAST + (ACCOUNT_TAILNET if tailnet
+                                                                                         else []))):
+        ok, last = _unittest(cwd, targets)
+        if not ok:
+            return ok, last
+    return True, last
 
 
 def main():

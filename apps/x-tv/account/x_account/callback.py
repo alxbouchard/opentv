@@ -7,6 +7,12 @@ aucune variante HTTP : le constructeur exige un contexte TLS serveur.
 Gardes : source en adresse privée/locale ; GET seulement ; Host exact ; chemin exact (sans normalisation) ; requête
 stricte (clés connues, uniques, bornées) ; 30 requêtes/min ; délai socket 5 s ; réponses fixes sans écho, `no-store`,
 `no-referrer`, CSP `default-src 'none'`. Fermé dès que la demande est consommée, annulée ou expirée.
+
+Mode explicite `tailscale_ipv4` (optionnel, `peer_ipv4`) : écoute sur UNE IPv4 Tailscale exacte de l'hôte et n'accepte
+qu'UNE IPv4 Tailscale exacte (le téléphone), deux adresses littérales distinctes de 100.64.0.0/10. Aucun préfixe, aucun
+groupe, ni boucle locale ni LAN dans ce mode ; `source_allowed` (mode historique) reste inchangé et refuse toujours
+100.64.0.0/10. Le filtre de source s'applique à l'acceptation, AVANT la poignée de main TLS (aucun octet TLS émis).
+Mêmes Host, chemin, TLS et requête que le mode historique.
 """
 from __future__ import annotations
 
@@ -29,6 +35,10 @@ from .securefile import read_private_path, require_outside_repo
 PRIVATE_NETS = tuple(ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
     "::1/128", "fc00::/7", "fe80::/10"))
+TAILSCALE_IPV4 = "tailscale_ipv4"           # seule valeur de `callback_mode` (absent = mode historique)
+TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
+# Adresses de service de Tailscale, jamais celle d'un appareil : MagicDNS (100.100.100.100), plage ChromeOS VM.
+TAILSCALE_RESERVED_V4 = tuple(ipaddress.ip_network(n) for n in ("100.100.100.100/32", "100.115.92.0/23"))
 ALLOWED_KEYS = frozenset({"state", "code", "error", "error_description", "error_uri"})
 MAX_TARGET = 2048
 CALLBACKS_PER_MINUTE = 30
@@ -66,6 +76,37 @@ def bind_address(host: str) -> ipaddress._BaseAddress:
     return ip
 
 
+def _tailnet_ipv4(value, what: str) -> ipaddress.IPv4Address:
+    """IPv4 Tailscale d'UN appareil, écrite littéralement et canoniquement (jamais un nom, un CIDR, une IPv6)."""
+    if type(value) is not str:
+        raise ValueError(what + " : IPv4 littérale exigée")
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise ValueError(what + " : IPv4 littérale exigée (ni nom, ni CIDR, ni IPv6)") from None
+    if str(ip) != value:
+        raise ValueError(what + " : écriture canonique exigée")
+    if (ip not in TAILNET_V4 or ip in (TAILNET_V4.network_address, TAILNET_V4.broadcast_address)
+            or any(ip in n for n in TAILSCALE_RESERVED_V4)):
+        raise ValueError(what + " : IPv4 Tailscale d'un appareil (100.64.0.0/10) exigée")
+    return ip
+
+
+def tailscale_pair(bind, peer):
+    """Mode `tailscale_ipv4` : (IPv4 locale d'écoute, IPv4 source unique admise), distinctes. Messages sans adresse."""
+    local = _tailnet_ipv4(bind, "callback_bind")
+    remote = _tailnet_ipv4(peer, "callback_peer_ipv4")
+    if local == remote:
+        raise ValueError("callback_bind et callback_peer_ipv4 doivent être distinctes")
+    return local, remote
+
+
+def peer_allowed(host, peer: ipaddress.IPv4Address) -> bool:
+    """Mode `tailscale_ipv4` : source EXACTEMENT égale à l'IPv4 du téléphone (socket AF_INET : écriture canonique).
+    Aucune boucle locale, aucun LAN, aucun préfixe, aucune adresse IPv4 mappée."""
+    return type(host) is str and host == str(peer)
+
+
 def server_tls_context(cert_file, key_file) -> ssl.SSLContext:
     """Certificat du propriétaire pour le nom de la redirect_uri ; clé 0600 hors dépôt. TLS ≥ 1.2."""
     cert = require_outside_repo(pathlib.Path(cert_file))
@@ -100,11 +141,13 @@ class _Server(ThreadingMixIn, HTTPServer):
     allow_reuse_port = False
     request_queue_size = 8
 
-    def __init__(self, ip, port: int, ctx: ssl.SSLContext, manager, settings: OAuthSettings, rate: _Rate):
+    def __init__(self, ip, port: int, ctx: ssl.SSLContext, manager, settings: OAuthSettings, rate: _Rate,
+                 peer: Optional[ipaddress.IPv4Address] = None):
         if not isinstance(ctx, ssl.SSLContext):
             raise TypeError("contexte TLS serveur obligatoire")
         self.address_family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
         self.ctx, self.manager, self.settings, self.rate = ctx, manager, settings, rate
+        self.peer = peer
         self.path_exact = settings.redirect.path
         self.host_exact = settings.callback_host_header
         super().__init__((str(ip), port), _Handler)
@@ -115,6 +158,9 @@ class _Server(ThreadingMixIn, HTTPServer):
         return self.ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
 
     def verify_request(self, request, client_address):
+        # Appelé à l'acceptation, avant process_request : la poignée de main TLS (Handler.setup) n'a pas encore eu lieu.
+        if self.peer is not None:
+            return peer_allowed(client_address[0], self.peer)
         return source_allowed(client_address[0])
 
     def handle_error(self, request, client_address):  # jamais de trace (pourrait contenir la requête)
@@ -193,8 +239,11 @@ class CallbackListener:
     """Ouvre/ferme le serveur HTTPS de retour à la demande (appelé par AccountManager)."""
 
     def __init__(self, bind_ip: str, port: int, tls_context_factory: Callable[[], ssl.SSLContext],
-                 settings: OAuthSettings, *, clock: Callable[[], float] = time.monotonic):
-        self.ip = bind_address(bind_ip)
+                 settings: OAuthSettings, *, clock: Callable[[], float] = time.monotonic, peer_ipv4=None):
+        if peer_ipv4 is None:                       # mode historique : IP privée/locale précise, source privée/locale
+            self.ip, self.peer = bind_address(bind_ip), None
+        else:                                       # mode tailscale_ipv4 : couple exact d'IPv4 Tailscale distinctes
+            self.ip, self.peer = tailscale_pair(bind_ip, peer_ipv4)
         if not (0 <= port <= 65535):
             raise ValueError("port invalide")
         self.port = port
@@ -225,7 +274,7 @@ class CallbackListener:
                 return
             if self.manager is None:
                 raise RuntimeError("listener non rattaché")
-            srv = _Server(self.ip, self.port, self._ctx_factory(), self.manager, self.settings, self.rate)
+            srv = _Server(self.ip, self.port, self._ctx_factory(), self.manager, self.settings, self.rate, self.peer)
             self.bound_port = srv.server_address[1]
             t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True,
                                  name="xtv-oauth-callback")

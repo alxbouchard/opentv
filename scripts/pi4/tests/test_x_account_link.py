@@ -23,6 +23,7 @@ from tests import x_account_bench as xb
 from opentv_pi import xaccount, xaccountlink
 
 LB = PKI = None
+TAILNET_LOCAL = False           # IPv4 Tailscale FICTIVES attribuées à cet hôte (conteneur) : connexions locales
 OUTBOUND = []
 _real_connect, _real_connect_ex = socket.socket.connect, socket.socket.connect_ex
 
@@ -39,13 +40,16 @@ def wait(fn, t=3.0):
 
 def _check(addr):
     host = addr[0] if isinstance(addr, tuple) else ""
-    if isinstance(addr, tuple) and host not in ("127.0.0.1", "::1", "localhost"):
+    if isinstance(addr, tuple) and host not in ("127.0.0.1", "::1", "localhost") and not (
+            TAILNET_LOCAL and host in LB.TS_FIXTURE):
         OUTBOUND.append(addr)
         raise OSError("connexion hors boucle locale interdite au banc : %r" % (addr,))
 
 
 def setUpModule():
-    global LB, PKI
+    global LB, PKI, TAILNET_LOCAL
+    LB = xb.loopback()
+    TAILNET_LOCAL = LB.addresses_local()                 # bind seulement, aucun paquet
     socket.socket.connect = lambda self, a: (_check(a), _real_connect(self, a))[1]
     socket.socket.connect_ex = lambda self, a: (_check(a), _real_connect_ex(self, a))[1]
     LB = xb.loopback()
@@ -273,6 +277,116 @@ class TestAccountFlow(Base):
             self.assertEqual((st, v), (http, {"ok": False, "error": code}), (status, ptype))
             calls = self.o.api_calls()[before:]
             self.assertEqual(sum("reverse_chronological" in e[2] for e in calls), 1)   # aucune nouvelle tentative
+
+
+class TestTailscaleFactory(Base):
+    """Mode explicite `tailscale_ipv4` par la VRAIE fabrique (xaccountlink.build), IPv4 fictives, sans réseau."""
+
+    def setUp(self):
+        self.o = xb.Owner(self, LB, PKI, tailnet=(LB.TS_PI, LB.TS_PHONE))
+
+    def no_address_in(self, logs):
+        text = json.dumps(logs)
+        for ip in (LB.TS_PI, LB.TS_PHONE, LB.TS_ABSENT, "192.168.2.50"):
+            self.assertNotIn(ip, text)
+
+    def test_ready_pair_binds_the_listener_to_the_exact_couple(self):
+        a = self.app()
+        self.assertEqual(a.x_account_reason, "ready")
+        lst = a.x_account_adapter.tv.ctx.listener
+        self.assertEqual((str(lst.ip), str(lst.peer), lst.port), (LB.TS_PI, LB.TS_PHONE, self.o.cbport))
+        self.assertEqual(lst.settings.callback_host_header, "%s:%d" % (LB.TV_HOST, self.o.cbport))   # même Host
+        self.assertEqual(lst.settings.redirect.path, "/x/oauth/callback")                         # même chemin
+        self.assertFalse(lst.is_open)                                   # aucun port tant qu'aucun QR
+        self.assertEqual(self.o.x.log, [])
+        self.no_address_in(a.test_logs)
+
+    def test_historical_config_keeps_no_peer(self):
+        h = xb.Owner(self, LB, PKI)
+        a = self.app(config=h.config)
+        lst = a.x_account_adapter.tv.ctx.listener
+        self.assertEqual((str(lst.ip), lst.peer), ("127.0.0.1", None))
+
+    def test_partial_hybrid_or_unknown_mode_refused_by_type_only(self):
+        base = dict(self.o.cfg)
+        drop = lambda *ks: {k: v for k, v in base.items() if k not in ks}   # noqa: E731
+        cases = {
+            "mode seul": drop("callback_peer_ipv4"),
+            "source seule": drop("callback_mode"),
+            "mode inconnu": dict(base, callback_mode="tailscale"),
+            "mode null": dict(base, callback_mode=None),
+            "écoute LAN": dict(base, callback_bind="192.168.2.50"),
+            "écoute boucle locale": dict(base, callback_bind="127.0.0.1"),
+            "écoute IPv6": dict(base, callback_bind="fd7a:115c:a1e0::1"),
+            "même adresse": dict(base, callback_peer_ipv4=LB.TS_PI),
+            "CIDR": dict(base, callback_peer_ipv4="100.64.0.0/10"),
+            "groupe": dict(base, callback_peer_ipv4=[LB.TS_PHONE, LB.TS_OTHER]),
+            "source LAN": dict(base, callback_peer_ipv4="10.99.0.60"),
+        }
+        for label, cfg in cases.items():
+            with self.subTest(label):
+                self.o.rewrite(cfg)
+                a = self.app()
+                self.assertEqual((a.x_account_adapter, a.x_account_reason), (None, "config_refused"))
+                ev = [e for e in a.test_logs if e["event"] == "x_account_link"]
+                self.assertEqual(ev, [{"event": "x_account_link", "state": "config_refused", "error": "ValueError"}])
+                self.no_address_in(a.test_logs)
+        self.assertEqual(self.o.x.log, [])
+
+    def test_unassigned_tailnet_address_is_callback_unavailable(self):
+        """tailscaled arrêté ou IP changée : l'écoute échoue, la télé le dit, rien n'est envoyé à X."""
+        self.o.rewrite(dict(self.o.cfg, callback_bind=LB.TS_ABSENT))
+        a = self.app()
+        self.assertEqual(a.x_account_reason, "ready")
+        s = Servers(self, a)
+        self.assertEqual(self.post(s, a, xaccount.CONNECT_PATH), (503, {"ok": False, "error": "callback_unavailable"}))
+        self.assertFalse(a.x_account_adapter.tv.ctx.listener.is_open)
+        self.assertEqual(self.get(s, a, xaccount.ACCOUNT_PATH)[1]["account"]["state"], "disconnected")
+        self.assertEqual(self.o.x.log, [])
+        self.no_address_in(a.test_logs)
+
+
+@unittest.skipUnless(xb.loopback().addresses_local(), "IPv4 Tailscale fictives non locales (conteneur Linux requis)")
+class TestTailscaleFactoryNetwork(Base):
+    """Chaîne de production complète sur les IPv4 Tailscale FICTIVES attribuées à `lo` (conteneur --network none)."""
+
+    def setUp(self):
+        self.o = xb.Owner(self, LB, PKI, tailnet=(LB.TS_PI, LB.TS_PHONE))
+
+    def test_only_the_exact_phone_links_the_account(self):
+        a = self.app()
+        s = Servers(self, a)
+        st, v = self.post(s, a, xaccount.CONNECT_PATH)
+        self.assertEqual((st, v["account"]["state"]), (200, "pending"), v)
+        url = v["account"]["authorizeUrl"]
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        self.assertEqual((q["redirect_uri"], q["code_challenge_method"]), ([self.o.redirect], ["S256"]))
+        self.assertTrue(self.o.listener_open())
+        for src in (LB.TS_OTHER, LB.TS_PI, "127.0.0.1"):              # autre appareil, la Pi, boucle locale
+            with self.subTest(src=src):
+                self.assertEqual(LB.raw_bytes_from(src, LB.TS_PI, self.o.cbport), b"")   # aucun ServerHello
+                st_x, cb, _ = self.o.phone(url, src=src)
+                self.assertEqual(st_x, 302)
+                self.assertIsInstance(cb, OSError)
+        self.assertEqual(self.o.x.oauth.token_calls, [])
+        self.assertEqual(self.get(s, a, xaccount.ACCOUNT_PATH)[1]["account"]["state"], "pending")
+        for dst in ("127.0.0.1", LB.TS_PHONE):                         # n'écoute que sur l'IPv4 de la Pi
+            c = socket.socket()
+            c.settimeout(1)
+            self.addCleanup(c.close)
+            self.assertNotEqual(c.connect_ex((dst, self.o.cbport)), 0, dst)
+        res = self.o.phone(url, src=LB.TS_PHONE)
+        self.assertEqual(res[:2], (302, 200), res)
+        self.assertIn("OpenTV est relié", res[2])
+        st, v = self.get(s, a, xaccount.ACCOUNT_PATH)
+        self.assertEqual(v["account"]["state"], "connected")
+        self.assertTrue(wait(lambda: not self.o.listener_open()))      # refermé dès la demande consommée
+        self.assertEqual(len(self.o.x.oauth.token_calls), 1)
+        self.assertEqual(self.o.api_calls(), [])
+        self.assertEqual(oct(os.stat(os.path.join(self.o.state, "x-oauth-tokens.json")).st_mode & 0o777), "0o600")
+        self.assert_no_secret(v, a.test_logs)
+        for ip in (LB.TS_PI, LB.TS_PHONE):
+            self.assertNotIn(ip, json.dumps(a.test_logs))
 
 
 class FakeAdapter:

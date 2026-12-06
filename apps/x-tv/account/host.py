@@ -139,7 +139,7 @@ def main(argv=None) -> int:
         tls = (c["tls_cert_file"], c["tls_key_file"])
         server_tls_context(*tls)                              # échoue tôt si certificat/clé invalides
         listener = CallbackListener(c["callback_bind"], c["callback_port"], lambda: server_tls_context(*tls),
-                                    c["settings"])
+                                    c["settings"], peer_ipv4=c["callback_peer_ipv4"])
         real = UrllibTransport()                              # HTTPS api.x.com:443 seulement, sans proxy/redirection
         ctx = compose(c["settings"], state_dir=c["state_dir"], api_transport=real, oauth_transport=real,
                       listener=listener)

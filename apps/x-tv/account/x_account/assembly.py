@@ -18,6 +18,7 @@ from typing import Callable, Optional
 from x_official import ProviderConfig, XOfficialProvider
 
 from .budget import ApiBudget, BudgetedTransport, OAuthTransport
+from .callback import TAILSCALE_IPV4, tailscale_pair
 from .config import OAuthSettings, minimal_scopes
 from .oauth import AccountManager
 from .securefile import read_private_path, require_outside_repo
@@ -70,7 +71,9 @@ def compose(settings: OAuthSettings, *, state_dir, api_transport, oauth_transpor
 
 # ---------------------------------------------------------------------------------------------- configuration
 CONFIG_KEYS = frozenset({"version", "client_id", "client_secret_file", "redirect_uri", "callback_bind", "callback_port",
-                         "tls_cert_file", "tls_key_file", "state_dir", "features", "pending_ttl_s"})
+                         "tls_cert_file", "tls_key_file", "state_dir", "features", "pending_ttl_s",
+                         "callback_mode", "callback_peer_ipv4"})
+TAILSCALE_KEYS = frozenset({"callback_mode", "callback_peer_ipv4"})   # mode optionnel : les deux, ou aucune
 FEATURES = frozenset({"offline_access", "like_read", "bookmark_read", "bookmark_write"})
 
 
@@ -106,5 +109,14 @@ def load_owner_config(path) -> dict:
     port = cfg["callback_port"]
     if type(port) is not int or not (1 <= port <= 65535):
         raise ValueError("configuration : callback_port invalide")
+    peer = None
+    if TAILSCALE_KEYS & set(cfg):
+        # Mode explicite : callback_mode exact ET l'IPv4 du téléphone ; partiel, inconnu ou hybride (écoute LAN,
+        # IPv6, boucle locale, même adresse) => refus. Aucun repli silencieux sur le mode historique.
+        if cfg.get("callback_mode") != TAILSCALE_IPV4 or "callback_peer_ipv4" not in cfg:
+            raise ValueError("configuration : mode tailscale_ipv4 partiel ou inconnu")
+        tailscale_pair(cfg.get("callback_bind"), cfg["callback_peer_ipv4"])
+        peer = cfg["callback_peer_ipv4"]
     return {"settings": settings, "callback_bind": cfg["callback_bind"], "callback_port": port,
+            "callback_peer_ipv4": peer,
             "tls_cert_file": cfg["tls_cert_file"], "tls_key_file": cfg["tls_key_file"], "state_dir": cfg["state_dir"]}
