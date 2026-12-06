@@ -160,7 +160,7 @@ function showUnconfigured(reason) {
         'n’est affiché et aucun port n’est ouvert. Voir X-ACCOUNT.md, section « Prérequis ».'
       : 'Aucune application X du propriétaire n’est configurée sur cette boîte : rien n’est affiché, aucune démo ne ' +
         'le remplace, aucune requête n’est envoyée.',
-    { text: 'Retour arrière : OPENTV_X_ACCOUNT=0 rouvre x.com avec ta session actuelle, qui n’a pas été touchée.', cls: 'otxa-note' }],
+    { text: 'La tuile X ouvre toujours x.com avec ta session actuelle, qui n’a pas été touchée. OPENTV_X_ACCOUNT=0 retire cette tuile.', cls: 'otxa-note' }],
     buttons: [{ id: 'home', label: 'Revenir à OpenTV' }],
     onBack: goHome,
   });

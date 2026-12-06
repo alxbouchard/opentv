@@ -196,8 +196,8 @@ for u in clip-a-aurore.webm clip-b-lac.webm; do   # clips de démo : livrés seu
     add "$REPO/apps/x-tv/web/demo-media/$u" "/opt/opentv/share/ui/x-trial/demo-media/$u" 644
   fi
 done
-# Tuile X en MODE COMPTE (OPENTV_X_ACCOUNT, défaut 0 : route 404, tuile X -> x.com) : hôte compte + mêmes modules du
-# client X, tels quels ; jamais de clip de démo ni main.mjs
+# Tuile « X · Compte » (OPENTV_X_ACCOUNT, défaut 0 : route 404, aucune tuile ; X -> x.com toujours) : hôte compte +
+# mêmes modules du client X, tels quels ; jamais de clip de démo ni main.mjs
 for u in index.html account.mjs account.css remote.mjs; do add "$HERE/ui/x-account/$u" "/opt/opentv/share/ui/x-account/$u" 644; done
 for u in app.mjs data.mjs media.mjs model.mjs nav.mjs styles.css; do
   add "$REPO/apps/x-tv/web/$u" "/opt/opentv/share/ui/x-account/$u" 644

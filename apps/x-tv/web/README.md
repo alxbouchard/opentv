@@ -9,7 +9,7 @@ Nouveau client de salon, écrit depuis zéro. Ce n’est ni l’extension `scrip
 - **Capacités** (champ facultatif) : en mode compte, seule la valeur booléenne `true` ouvre J’aime ou Signet. `false` → « … indisponible : le service X connecté ne le permet pas » ; champ absent ou valeur non booléenne (`"true"`, `1`, `null`) → « … indisponible : non activé par le service X connecté ». Une action fermée reste visible (barrée) avec sa raison, n’est pas annoncée dans l’aide, et OK n’envoie rien.
 - **Démo** (`index.html?mode=demo`) : publications fictives en mémoire, bandeau « DÉMO » permanent, aucune requête réseau vers l’API, J’aime/Signet locaux. Jamais utilisée comme repli.
 
-## Hôte OpenTV Pi (tuile X en mode compte)
+## Hôte OpenTV Pi (tuile « X · Compte », à côté de la tuile X qui ouvre x.com)
 
 `scripts/pi4/ui/x-account/account.mjs` sert ces modules **tels quels** sur `/x-account/` quand `OPENTV_X_ACCOUNT=1` (défaut 0) : mode compte seulement, transport `/api/x/*` du service TV avec la clé TV, aucune démo. L’hôte gère la connexion (QR local de l’URL officielle de X, Annuler) et passe un `menu` « Compte X » (Revenir au fil · Déconnecter le compte X · Quitter X). Contrats, prérequis et limites (Retour physique Samsung) : [`scripts/pi4/X-ACCOUNT.md`](../../../scripts/pi4/X-ACCOUNT.md).
 

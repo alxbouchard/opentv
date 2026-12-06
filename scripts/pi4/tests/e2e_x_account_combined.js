@@ -97,7 +97,8 @@ const expect = async (want) => { const c = await next(); if (c !== want) { throw
     const openTile = async () => {
       await until("location.pathname === '/tv' && !!document.querySelector('.card.focused')", "/tv prête", 15000);
       for (let i = 0; i < 14 && (await focusTitle()) !== "X"; i++) { await key("ArrowDown"); }
-      assert.strictEqual(await focusTitle(), "X", "tuile X au focus");
+      for (let i = 0; i < 4 && (await focusTitle()) !== "X · Compte"; i++) { await key("ArrowRight"); }   // 0.7.37
+      assert.strictEqual(await focusTitle(), "X · Compte", "tuile X · Compte au focus");
       await key("Enter");
       await until("location.pathname === '/x-account/' && document.documentElement.dataset.otxBooted === '1' && document.documentElement.dataset.otxRemote === 'on' && document.documentElement.dataset.otxAccount === 'disconnected'", "Connecter + Retour relayé", 15000);
       say("DISCONNECTED", await state());

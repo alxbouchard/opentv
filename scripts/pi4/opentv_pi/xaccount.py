@@ -1,13 +1,14 @@
-"""Tuile X en MODE COMPTE (OPENTV_X_ACCOUNT, défaut 0) : la VRAIE tuile X ouvre le client X autonome
-(apps/x-tv/web, inchangé) sur une route locale distincte, au lieu de x.com. Migration réversible, jamais une démo.
+"""Tuile « X · Compte » (OPENTV_X_ACCOUNT, défaut 0) : client X autonome (apps/x-tv/web, inchangé) relié au compte
+X officiel, sur une route locale distincte, dans une tuile SÉPARÉE. La tuile principale « X » ouvre TOUJOURS x.com.
 
 Drapeau (exige OPENTV_X_TV=1) :
-- 0 (défaut) : tuile X -> https://x.com/home, exactement comme avant ; route /x-account/ et /api/x/* -> 404.
-- 1 : le service annonce la tuile « xaccount » (même titre « X », même place) ; tv.js l'ouvre sur /x-account/ (même
-  témoin « X ouvert » que x.com : Retour physique relayé à la page, filet inchangé). « X · Essai » (démo) reste distinct.
-Retour arrière = remettre 0 et relancer opentv.service : rien d'autre à défaire. Cette route ne pose AUCUN cookie, le
+- 0 (défaut) : tuile X -> https://x.com/home seule ; route /x-account/ et /api/x/* -> 404.
+- 1 (0.7.37) : tuile X -> https://x.com/home INCHANGÉE, plus une tuile « xaccount » (« X · Compte ») juste à côté ;
+  tv.js l'ouvre sur /x-account/ (même témoin « X ouvert » que x.com : Retour physique relayé à la page, filet
+  inchangé). « X · Essai » (démo, OPENTV_X_TRIAL) reste une troisième tuile distincte.
+Retirer la tuile = remettre 0 et relancer opentv.service : rien d'autre à défaire. Cette route ne pose AUCUN cookie, le
 client n'utilise aucun stockage (static-testé) et ne navigue jamais vers x.com : le profil Chromium du kiosque (session
-x.com d'Alex comprise) n'est ni lu ni modifié ; avec 0, la tuile X rouvre x.com sur ce même profil intact.
+x.com d'Alex comprise) n'est ni lu ni modifié par « X · Compte » ; la tuile X l'utilise comme avant.
 
 Route statique GET /x-account/ : mêmes portes que /tv (loopback, Host, UID du kiosque), liste FERMÉE de fichiers sous
 <share_dir>/x-account/ (aucun chemin dérivé de la requête, aucun clip de démo), sa propre CSP. index.html porte la clé
@@ -112,11 +113,13 @@ def enabled(app):
 
 
 def home_apps(cfg):
-    """Tuiles « Applications » annoncées à /tv (OPENTV_X_TV) : la MÊME tuile « X » vise x.com (« x ») ou, en mode
-    compte, le client autonome (« xaccount ») ; « X · Essai » (démo, OPENTV_X_TRIAL) reste une tuile distincte."""
+    """Tuiles « Applications » annoncées à /tv (OPENTV_X_TV) : « X » vise TOUJOURS x.com (« x ») ; en mode compte,
+    « X · Compte » (« xaccount », client autonome) s'ajoute juste à côté ; « X · Essai » (démo, OPENTV_X_TRIAL) reste
+    une tuile distincte."""
     if not cfg.x_tv:
         return []
-    return [{"id": "xaccount" if getattr(cfg, "x_account", False) else "x", "title": "X"}] + \
+    return [{"id": "x", "title": "X"}] + \
+        ([{"id": "xaccount", "title": "X · Compte"}] if getattr(cfg, "x_account", False) else []) + \
         ([{"id": "xtrial", "title": "X · Essai"}] if cfg.x_trial else [])
 
 

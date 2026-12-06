@@ -93,7 +93,8 @@ const expect = async (want) => { const c = await next(); if (c !== want) { throw
     await page.goto(cfg.tv);
     await until("location.pathname === '/tv' && !!document.querySelector('.card.focused')", "/tv prête");
     for (let i = 0; i < 14 && (await focusTitle()) !== "X"; i++) { await press("ArrowDown", 150); }
-    assert.strictEqual(await focusTitle(), "X", "tuile X au focus");
+    for (let i = 0; i < 4 && (await focusTitle()) !== "X · Compte"; i++) { await press("ArrowRight", 150); }   // 0.7.37
+    assert.strictEqual(await focusTitle(), "X · Compte", "tuile X · Compte au focus");
     let r0 = out.requests.length;
     await press("Enter");
     await until("location.pathname === '/x-account/' && document.documentElement.dataset.otxBooted === '1'", "client X démarré");

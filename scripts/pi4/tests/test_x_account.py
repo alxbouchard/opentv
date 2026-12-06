@@ -1,4 +1,4 @@
-"""Tuile X en MODE COMPTE (OPENTV_X_ACCOUNT, xaccount) : migration réversible de la vraie tuile X vers le client X
+"""Tuile « X · Compte » (OPENTV_X_ACCOUNT, xaccount ; 0.7.37 : à CÔTÉ de la tuile X, qui garde x.com) : client X
 autonome sur une route locale distincte ; transport /api/x/* à adaptation injectable ; aucune démo implicite.
 
 Hors compte : l'adaptateur est une fixture Python (FixtureAdapter) qui compte chaque appel ; aucun réseau, aucun X."""
@@ -120,11 +120,15 @@ class TestFlagAndRollback(Base):
         self.assertEqual(a.tv_state()["apps"], [])
         self.assertEqual(Servers(self, a).req("GET", "/x-account/")[0], 404)
 
-    def test_on_replaces_the_same_tile_trial_stays_distinct(self):
+    def test_on_adds_separate_account_tile_x_keeps_xcom_trial_stays_distinct(self):
+        """0.7.37 : « X » vise TOUJOURS x.com ; le mode compte AJOUTE « X · Compte » juste à côté, jamais à sa place."""
         a = self.app(OPENTV_X_ACCOUNT="1")
-        self.assertEqual(a.tv_state()["apps"], [{"id": "xaccount", "title": "X"}])
+        self.assertEqual(a.tv_state()["apps"], [{"id": "x", "title": "X"}, {"id": "xaccount", "title": "X · Compte"}])
         b = self.app(OPENTV_X_ACCOUNT="1", OPENTV_X_TRIAL="1")
-        self.assertEqual(b.tv_state()["apps"], [{"id": "xaccount", "title": "X"}, {"id": "xtrial", "title": "X · Essai"}])
+        self.assertEqual(b.tv_state()["apps"], [{"id": "x", "title": "X"}, {"id": "xaccount", "title": "X · Compte"},
+                                                {"id": "xtrial", "title": "X · Essai"}])
+        c = self.app(OPENTV_X_TRIAL="1")                                     # compte OFF : rien d'autre ne bouge
+        self.assertEqual(c.tv_state()["apps"], [{"id": "x", "title": "X"}, {"id": "xtrial", "title": "X · Essai"}])
 
     def test_rollback_flag_back_to_zero_restores_xcom_tile(self):
         on = self.app(OPENTV_X_ACCOUNT="1")
@@ -137,8 +141,15 @@ class TestFlagAndRollback(Base):
         with open(os.path.join(PI4, "ui", "tv.js"), encoding="utf-8") as f:
             js = f.read()
         self.assertIn('x: { id: "app:x", app: "x", kind: "app", title: "X", url: "https://x.com/home" }', js)
-        self.assertIn('xaccount: { id: "app:xaccount", app: "xaccount", kind: "app", title: "X", url: "/x-account/" }', js)
+        self.assertIn('xaccount: { id: "app:xaccount", app: "xaccount", kind: "app", title: "X · Compte", mark: "X",\n'
+                      '                           tag: "Compte", url: "/x-account/" }', js)
         self.assertIn('url: "/x-trial/" }', js)
+        # une seule tuile vers x.com, et c'est « x » : le client compte ne pointe jamais x.com
+        self.assertEqual(re.findall(r'url: "https://[^"]*"', js), ['url: "https://x.com/home"'])
+        # trois présentations distinctes au focus (titre rendu par it.title, texte propre à chaque tuile)
+        for marker in ('it.app === "xtrial"', 'it.app === "xaccount"', '"Ton fil X en grand, à la télécommande"',
+                       '"Ton compte X relié dans le client OpenTV, à part de x.com"'):
+            self.assertEqual(js.count(marker), 1, marker)
 
     def test_no_cookie_no_storage_no_xcom_no_demo(self):
         """Profil du kiosque jamais touché : aucun Set-Cookie, aucun stockage, aucune navigation vers x.com, aucune démo."""
@@ -505,6 +516,64 @@ class TestXAccountTileBrowser(unittest.TestCase):
         self.assertEqual(len(ad.calls), 1)
         self.fallback_s = waited
         print("\n[x-account e2e] filet 174 après %.2f s ; écritures=%d" % (waited, len(ad.calls)))
+
+
+@unittest.skipUnless(shutil.which("node") and os.environ.get("OPENTV_TEST_PLAYWRIGHT") and full_chrome(),
+                     "bout en bout : OPENTV_TEST_PLAYWRIGHT + OPENTV_TEST_CHROME_FULL + node")
+class TestXTilesBrowser(unittest.TestCase):
+    """0.7.37, fichiers INSTALLÉS, vrai service (OPENTV_X_ACCOUNT=1 + OPENTV_X_TRIAL=1), vrai Chromium, AUCUN réseau :
+    la rangée Applications rend trois tuiles distinctes ; OK sur « X » ouvre https://x.com/home (servi par une
+    fixture locale, rien d'autre de x.com), OK sur « X · Compte » ouvre /x-account/ sans aucune requête vers x.com.
+    Chaque ouverture passe par le témoin « X ouvert » du VRAI service."""
+
+    def test_two_destinations_from_tv(self):
+        root = tempfile.mkdtemp(prefix="otvxtiles", dir="/tmp")
+        self.addCleanup(shutil.rmtree, root, True)
+        env = dict(os.environ, LC_ALL="C")
+        env.pop("OPENTV_ROOT", None)
+        p = subprocess.run(["bash", os.path.join(PI4, "install.sh"), "--root", root, "--skip-preflight"],
+                           capture_output=True, timeout=180, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr.decode()[-2000:])
+        share = os.path.join(root, "opt/opentv/share/ui")
+        a = make_app(self, OPENTV_REMOTE_ENABLED="0", OPENTV_X_ACCOUNT="1", OPENTV_X_TRIAL="1", OPENTV_SHARE_DIR=share)
+        config.save_device(a.cfg, {"name": "Salon"})
+        a.reload_device()
+        self.assertIsNone(a.x_account_adapter)                               # aucun compte, aucune fabrique réelle
+        s = Servers(self, a)
+        tv = "http://127.0.0.1:%d/tv" % s.web.tv_port()
+        cfg = {"chrome": full_chrome(), "tv": tv, "profile": tempfile.mkdtemp(prefix="otvxtiles-prof", dir="/tmp")}
+        node = NodeDriver(self, os.path.join(PI4, "tests", "e2e_x_tiles.js"), cfg)
+
+        row = node.line("ROW ", timeout=90)
+        self.assertEqual(row[0]["row"], ["X", "X · Compte", "X · Essai"])   # ordre : X, puis le compte À CÔTÉ
+        self.assertEqual([c["card"] for c in row], ["X", "X · Compte", "X · Essai"])
+        self.assertEqual([c["htitle"] for c in row], ["X", "X · Compte", "X · Essai"])   # titre réellement rendu
+        self.assertEqual([c["tag"] for c in row], [None, "Compte", "Essai"])            # cartes différenciées
+        self.assertEqual([c["letter"] for c in row], ["X", "X", "X"])
+        self.assertEqual([c["kind"] for c in row], ["Application"] * 3)
+        self.assertEqual(len({c["hmeta"] for c in row}), 3)
+        self.assertEqual(row[0]["hmeta"], "Ton fil X en grand, à la télécommande")
+        self.assertIn("à part de x.com", row[1]["hmeta"])
+        self.assertIn("sans x.com", row[1]["hdesc"])
+        self.assertIn("Démo", row[2]["hmeta"])
+
+        x = node.line("XCOM ", timeout=60)
+        self.assertEqual(x["url"], "https://x.com/home")
+        self.assertEqual(x["title"], "Accueil / X")
+        self.assertEqual(x["xcom"], ["/home|GET|nav"])                       # une navigation, vers la fixture seulement
+        self.assertTrue(xescape.read_marker(a.cfg.run_dir, UID))              # témoin posé par le VRAI service
+        node.send("BACK")
+
+        acc = node.line("ACCOUNT ", timeout=60)
+        self.assertEqual(acc["url"], acc["origin"] + "/x-account/")
+        self.assertEqual(acc["state"], "not_configured")
+        self.assertEqual(acc["xcom"], [])                                    # « X · Compte » : jamais x.com
+        self.assertTrue(xescape.read_marker(a.cfg.run_dir, UID))
+        out = node.finish()
+        self.assertEqual(node.leftovers(), [])
+        self.assertEqual(out["xcom"], ["/home|GET|nav"])
+        self.assertNotIn("https://x.com", out["refused"])
+        self.assertEqual([o for o in out["refused"] if o != "https://img.example"], [])   # affiches du catalogue de test
 
 
 if __name__ == "__main__":

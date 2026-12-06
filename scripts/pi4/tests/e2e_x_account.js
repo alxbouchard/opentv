@@ -5,7 +5,7 @@
    TV ne les sert pas). Mesure (sonde passive, comme apps/x-tv/web/test/e2e.mjs) : play() comptés, chaque <video> relié à
    un analyseur NON relié à la sortie ; lectures CDP `userGesture:false`.
    Protocole ligne à ligne :
-     node -> "UNLINKED <json>"  tuile X -> /x-account/ sans adaptateur : écran « aucun compte relié », Échap -> /tv
+     node -> "UNLINKED <json>"  tuile X · Compte -> /x-account/ sans adaptateur : écran « aucun compte relié », Échap -> /tv
      py   -> "ACCOUNT"          adaptateur fictif injecté
      node -> "ACCOUNT <json>"   tuile X -> fil : ↑↓ (son, pause), → actions, OK tenu, détail, Retour clavier, Quitter X
      py   -> "DETAIL"
@@ -125,10 +125,12 @@ const PROBE = () => {
     const home = async () => {
       await until("location.pathname === '/tv' && !!document.querySelector('.card.focused')", "/tv prête");
       for (let i = 0; i < 14 && (await focusTitle()) !== "X"; i++) { await page.keyboard.press("ArrowDown"); await sleep(150); }
+      // 0.7.37 : « X » garde x.com ; le client compte est la tuile voisine « X · Compte »
+      for (let i = 0; i < 4 && (await focusTitle()) !== "X · Compte"; i++) { await page.keyboard.press("ArrowRight"); await sleep(150); }
       return focusTitle();
     };
     const openTile = async () => {
-      assert.strictEqual(await home(), "X", "tuile X au focus");
+      assert.strictEqual(await home(), "X · Compte", "tuile X · Compte au focus");
       await page.keyboard.press("Enter");                    // OK humain : /tv pose le témoin PUIS ouvre la route locale
       await until("location.pathname === '/x-account/' && document.documentElement.dataset.otxBooted === '1'", "client X démarré");
       return passive("location.href");

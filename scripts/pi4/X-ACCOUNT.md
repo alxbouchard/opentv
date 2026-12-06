@@ -1,7 +1,9 @@
-# Tuile X en mode compte (`OPENTV_X_ACCOUNT`) — l'application X d'OpenTV reliée au compte X officiel
+# Tuile « X · Compte » (`OPENTV_X_ACCOUNT`) — l'application X d'OpenTV reliée au compte X officiel
 
-État : **raccordé et exercé au banc, désactivé par défaut, non installé, non validé en salon.** La tuile X ouvre
-l'application X d'OpenTV (`/x-account/`) quand `OPENTV_X_ACCOUNT=1`. Elle se connecte au compte d'Alex par
+État : **raccordé et exercé au banc, désactivé par défaut, non installé, non validé en salon.** Quand
+`OPENTV_X_ACCOUNT=1`, une tuile séparée **« X · Compte »**, juste à côté de « X », ouvre l'application X d'OpenTV
+(`/x-account/`). Depuis 0.7.37, la tuile **« X »** ouvre toujours `https://x.com/home` (session x.com et extension
+inchangées) : l'application ne la remplace plus. Elle se connecte au compte d'Alex par
 l'autorisation **officielle** de X approuvée sur le téléphone (OAuth 2.0 PKCE), sans clavier ni mot de passe sur la
 télé, puis lit le fil « Abonnements » par l'API officielle. La lecture ne démarre qu'avec un budget privé
 explicitement autorisé par Alex (un nombre de requêtes par jour UTC, pas un montant d'argent). Rien n'a été fait avec
@@ -9,7 +11,7 @@ un vrai compte X, une vraie app X ou de l'argent réel.
 
 ## Parcours à la télécommande (flèches + OK seulement)
 
-1. **Tuile X** → OK. Sans configuration du propriétaire : « compte non configuré », rien d'autre (aucune démo).
+1. **Tuile « X · Compte »** (à droite de « X ») → OK. Sans configuration du propriétaire : « compte non configuré », rien d'autre (aucune démo).
 2. **Connecter** (au focus) → OK. La télé affiche un **QR dessiné localement** (`qrcode.js` déjà livré, aucun service
    externe) de l'URL officielle `https://x.com/i/oauth2/authorize?…` générée par le service (S256, `state` unique,
    `redirect_uri` exacte, scopes minimaux `tweet.read users.read offline.access`), un compte à rebours et
@@ -148,7 +150,7 @@ politique** n'est fait. Mesure sur Chromium 156 Debian, pas sur le Chromium de l
      propriétaire ; ce filtre applicatif ne la remplace pas.
 
 4. **Activer la tuile** : `OPENTV_X_ACCOUNT=1` (avec `OPENTV_X_TV=1`) dans `/etc/opentv/opentv.env`, puis
-   `sudo systemctl restart opentv.service`. Ensuite, sur la télé : tuile X → Connecter → scanner → accepter.
+   `sudo systemctl restart opentv.service`. Ensuite, sur la télé : tuile « X · Compte » → Connecter → scanner → accepter.
 5. **Budget (seulement si Alex accepte la dépense)** : crédits et **plafond de dépense** dans la console X, puis
    `sudo -u opentv /opt/opentv/bin/opentv-pi x-account budget 50` (requêtes par jour UTC, 1 à 1000).
    `… x-account budget off` coupe aussitôt toute lecture. Un fil sans écriture coûte au moins 2 requêtes
@@ -159,8 +161,8 @@ politique** n'est fait. Mesure sur Chromium 156 Debian, pas sur le Chromium de l
    `"bookmark_write": true` (Signet en écriture, consentement + dépense). J'aime en écriture : jamais (retiré du
    self-serve par X).
 
-Retour arrière : `OPENTV_X_ACCOUNT=0` puis redémarrer `opentv.service`. La tuile rouvre x.com avec la session
-intacte. Le service ne charge alors plus le compte, mais les fichiers restent et OpenTV reste autorisé chez X.
+Retrait : `OPENTV_X_ACCOUNT=0` puis redémarrer `opentv.service`. La tuile « X · Compte » disparaît ; la tuile X
+ouvre x.com comme avant, session intacte (elle ne dépend pas de ce drapeau). Le service ne charge alors plus le compte, mais les fichiers restent et OpenTV reste autorisé chez X.
 Pour oublier le compte : « Déconnecter le compte X » sur la télé (fichier supprimé, puis révocation demandée à X).
 Sans la télé : arrêter d'abord `opentv.service`. Sinon il garde en mémoire les jetons déjà chargés, peut encore les
 utiliser et réécrire le fichier lors d'un rafraîchissement. Supprimer ensuite

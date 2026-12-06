@@ -78,7 +78,8 @@ const expect = async (want) => { const c = await next(); if (c !== want) { throw
     const openTile = async () => {
       await until("location.pathname === '/tv' && !!document.querySelector('.card.focused')", "/tv prête");
       for (let i = 0; i < 14 && (await focusTitle()) !== "X"; i++) { await key("ArrowDown"); await sleep(150); }
-      assert.strictEqual(await focusTitle(), "X", "tuile X au focus");
+      for (let i = 0; i < 4 && (await focusTitle()) !== "X · Compte"; i++) { await key("ArrowRight"); await sleep(150); }   // 0.7.37
+      assert.strictEqual(await focusTitle(), "X · Compte", "tuile X · Compte au focus");
       await key("Enter");                                    // OK humain : /tv pose le témoin PUIS ouvre la route locale
       await until("location.pathname === '/x-account/' && document.documentElement.dataset.otxBooted === '1' && document.documentElement.dataset.otxRemote === 'on'", "client X + Retour relayé");
     };
