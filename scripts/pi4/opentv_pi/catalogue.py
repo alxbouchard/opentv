@@ -6,8 +6,8 @@ Contrat :
   `load_catalogue_meta`). Source absente ou non approuvée : rien n'est émis (`skipped`).
 - `opentv_bridge.refresh_catalogue` n'est PAS appelé : il remplace directement sa cible, accepte n'importe quelle page
   non vide et ne garde que les champs nettoyés (les champs d'enrichissement TMDb bruts et `attribution` seraient
-  perdus, les affiches TMDb remplacées). Ici, seule l'orchestration change ; découverte, analyse et validation
-  restent celles du moteur.
+  perdus, les affiches TMDb remplacées). Découverte et validation restent celles du moteur ; catalogue_pages ajoute les cartes
+  à liens frères et une fenêtre bornée de pages de métadonnées.
 - Verrou latéral non bloquant `catalogue.json.lock` (même nom que l'enrichissement TMDb du NanoPi) : un second passage
   sort aussitôt (`busy`, code 75) sans rien toucher.
 - Candidat ensemencé par le catalogue actuel (même `site_id`, sinon même chemin de même `site_id`) : description,
@@ -43,7 +43,7 @@ import stat
 import time
 import urllib.parse
 
-from . import agents, fsutil
+from . import agents, catalogue_pages, fsutil
 from . import source as sourcemod
 
 MAX_BYTES = 8 * 1024 * 1024        # catalogue réel : ~1,2 Ko par élément enrichi
@@ -66,6 +66,7 @@ CODE_RE = re.compile(r"^[a-z_:0-9]{1,48}$")
 GEN_RE = re.compile(r"^[0-9T:.Z+-]{1,40}$")
 # champs du statut persisté / affiché : liste blanche (nombres, codes, horodatages)
 STATUS_FIELDS = ("result", "ok", "why", "count", "previous_count", "added", "removed", "retained", "enriched_kept",
+                 "home_count", "pages", "page_added", "more",
                  "bytes", "duration_s", "started_at", "finished_at", "last_success_at", "sha256", "durable", "held")
 ACTIONS = ("refresh", "rollback", "resume")
 
@@ -458,19 +459,26 @@ def _refresh_locked(cfg, dfd, d, name, fetch, clock, log, engine):
     if status != 200 or not str(headers.get("content-type", "")).lower().startswith("text/html"):
         raise Refused("listing_failed", "status_%d" % status if isinstance(status, int) else "status")
     token_re = re.compile(r"^b/%s/[0-9]{1,12}$" % re.escape(ep["token"]))
-    fresh = engine.parse_listing(body.decode("utf-8", "replace"), url, src.resolver, token_re, cap=MAX_ITEMS)
+    try:
+        fresh, coverage = catalogue_pages.collect(engine, body, url, src.resolver, ep, token_re, MAX_ITEMS)
+    except engine.FetchError:
+        raise Refused("listing_failed", "page_fetch")
+    except catalogue_pages.Invalid as e:
+        raise Refused("invalid_candidate", str(e))
+    except (ValueError, RecursionError, AssertionError):
+        raise Refused("invalid_candidate", "encoding_or_shape")
     if not fresh:
         raise Refused("listing_empty")
     items, kept, enriched = merge(engine, detail_re, _doc_items(old_doc), fresh)
     if old_doc is not None and old_doc.get("source") == ep["host"] and old_doc.get("items") == items:
         return {"ok": True, "result": "unchanged", "count": len(items), "previous_count": base["count"],
-                "retained": kept, "enriched_kept": enriched}
+                "retained": kept, "enriched_kept": enriched, **coverage}
     doc = {k: v for k, v in (old_doc or {}).items() if k not in ("items", "count", "generated_at", "source")}
     doc.update(generated_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock())), source=ep["host"],
                count=len(items), items=items)
     out = _commit(engine, detail_re, dfd, d, name, serialize(doc), old_bytes, old_st, base, cfg)
     out.update(previous_count=base["count"] if base else 0, added=len(items) - kept,
-               removed=(base["count"] - kept) if base else 0, enriched_kept=enriched)
+               removed=(base["count"] - kept) if base else 0, enriched_kept=enriched, **coverage)
     log("catalogue_refresh_committed", count=out["count"], retained=kept)
     return out
 

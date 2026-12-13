@@ -1265,8 +1265,23 @@ présent mais non approuvé : passage `skipped`, aucune requête.
   de la page de liste et validation `clean_item`/`load_catalogue_meta` de `opentv_bridge.py`, inchangé. Son
   `refresh_catalogue` n'est pas appelé (il écrit directement sa cible, accepte toute page non vide et perdrait les
   champs TMDb bruts, `attribution` et les affiches TMDb).
+- **Couverture** : aux cartes historiques s'ajoute le format où affiche et titre sont deux liens frères.
+  Les deux doivent viser la même fiche sous le préfixe et le jeton courants ; l'identifiant stable appartient
+  à la carte, pas au lien. Avec ce format, l'accueil est complété par les métadonnées de la même origine,
+  dans l'ordre, jusqu'à 10 pages de 20 films (65 s au total pour les pages). Aucun lien de fiche n'est suivi.
+  Un conflit, une page illisible, répétée ou incomplète, ou un dépassement du délai annule tout le passage.
+  Dans `catalogue status`, lire **`refresh.ok`** et `refresh.last_success_at`, pas le seul `ok` général.
+  `home_count` compte les films distincts de l'accueil, `pages` les pages supplémentaires, `page_added` les films
+  hors accueil et `more` indique que la source annonce d'autres pages. Ce n'est pas le catalogue intégral.
+  `added` mesure la différence avec le catalogue précédent, pas la date de sortie en salles.
 - **Verrou** `catalogue.json.lock` non bloquant : un passage concurrent sort aussitôt (`busy`, code 75, considéré comme
   succès par l'unité), sans requête ni écriture.
+- **Surveillance externe facultative** : copier `tools/opentv_catalogue_watch.py` sur un poste de confiance
+  (hors de la boîte). Créer à côté un fichier privé `opentv_catalogue_watch.target` avec la seule destination
+  SSH (`utilisateur@machine`, hôte déjà vérifié, accès non interactif au statut). Le planificateur doit relayer
+  uniquement la sortie non vide et rattraper les vérifications manquées. Aucun agent, secret ou accès en écriture
+  sur la boîte. Vérifie la minuterie, le résultat du service, la suspension, l'intégrité de forme et le dernier
+  succès (26 h). Le fichier local `.state` évite de répéter la même alerte pendant 24 h, sauf rétablissement.
 - **Candidat ensemencé** par le catalogue actuel : par `site_id` stable (sinon même chemin du même film), description,
   affiche, IMDb, TMDb et tout autre champ d'enrichissement sont conservés ; seuls chemin/identifiant de l'époque, hôte
   et titre/année/genre publiés viennent du site. Un nouveau film arrive sans note : le passage des notes TMDb (§6
@@ -1806,6 +1821,9 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
   recyclé / bouton remplacé / repli ; J'aime natif et OK sur le post inchangés ; témoin `6eab164` et mutants.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
+
+**0.7.38 — Catalogue de films.** Extraction des cartes à deux liens, pagination bornée et compteurs
+sur le statut de rafraîchissement. Validation atomique, lecteur, réglages et accès inchangés.
 
 **0.7.37 — X rouvre x.com ; le compte X sur sa propre tuile.** La tuile principale « X » ouvre de nouveau toujours `https://x.com/home` (même profil, même session, même extension). Avec `OPENTV_X_ACCOUNT=1`, l'application X d'OpenTV n'occupe plus sa place : elle apparaît juste à côté, sur une tuile distincte « X · Compte » (`/x-account/`, liaison du compte, budget et accès payants inchangés). « X · Essai », les drapeaux, la gestion du compte, OAuth, cookies, le lecteur (« Regarder ») et l'opt-in sont inchangés ; extension X : numéro de version seulement. Pas besoin de rescanner le QR : la liaison existante reste sur la boîte. Attention : `ui/tv.js` (tuiles) fait partie des fichiers suivis du lecteur, donc `owner-carry` refusera de reporter un « Regarder » permanent sur 0.7.37 ; le réactiver reste une décision du propriétaire (`owner-enable`, § 6 bis).
 
