@@ -23,7 +23,8 @@ date +%s
 printf '%s\n' --
 systemctl show opentv-catalogue-refresh.timer -p ActiveState -p UnitFileState
 printf '%s\n' --
-systemctl show opentv-catalogue-refresh.service -p Result -p ActiveState -p ExecMainStatus
+systemctl show opentv-catalogue-refresh.service -p Result -p ActiveState -p ExecMainStatus -p ExecMainStartTimestampMonotonic
+/usr/bin/python3 -I -B -c 'import time; print("NowUSec=%d" % (time.monotonic_ns() // 1000))'
 printf '%s\n' --
 sudo -n /opt/opentv/bin/opentv-pi catalogue status"""
 
@@ -40,10 +41,15 @@ def evaluate(data):
         return 'held'
     if timer.get('ActiveState') != 'active' or timer.get('UnitFileState') != 'enabled':
         return 'timer'
-    active = service.get('ActiveState') in ('active', 'activating')
-    if not active and (service.get('Result') != 'success' or service.get('ExecMainStatus') != '0'
-                       or service.get('ActiveState') != 'inactive' or ref.get('ok') is not True
-                       or ref.get('result') not in ('updated', 'unchanged')):
+    if (service.get('Result') != 'success' or service.get('ExecMainStatus') != '0'
+            or ref.get('ok') is not True or ref.get('result') not in ('updated', 'unchanged')):
+        return 'failure'
+    if service.get('ActiveState') in ('active', 'activating'):
+        # Type=oneshot : tolérer une exécution normale, pas un blocage au-delà de TimeoutStartSec.
+        start = int(service.get('ExecMainStartTimestampMonotonic', 0))
+        if start <= 0 or not 0 <= int(service.get('NowUSec', 0)) - start < 300_000_000:
+            return 'failure'
+    elif service.get('ActiveState') != 'inactive':
         return 'failure'
     last = ref.get('last_success_at')
     if type(last) not in (int, float) or not math.isfinite(last) or not -60 <= int(now) - last <= 26 * 3600:

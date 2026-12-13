@@ -39,6 +39,20 @@ class Watch(unittest.TestCase):
         self.timer = self.timer.replace('enabled', 'disabled')
         self.assertEqual(self.check(), 'timer')
 
+    def test_in_progress_has_a_deadline_and_does_not_hide_previous_failure(self):
+        for state in ('active', 'activating'):
+            self.service = ('Result=success\nActiveState=' + state + '\nExecMainStatus=0\n'
+                            'ExecMainStartTimestampMonotonic=1000000\nNowUSec=2000000')
+            self.doc['refresh']['ok'] = True
+            self.assertEqual(self.check(), '')
+            self.doc['refresh']['ok'] = False
+            self.assertEqual(self.check(), 'failure')
+            self.doc['refresh']['ok'] = True
+            self.service = self.service.replace('NowUSec=2000000', 'NowUSec=302000000')
+            self.assertEqual(self.check(), 'failure')
+            self.service = self.service.split('NowUSec')[0]
+            self.assertEqual(self.check(), 'failure')
+
     def test_dedupe_and_recovery(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'notice'
