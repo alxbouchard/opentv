@@ -57,8 +57,9 @@ class TestOkStatic(unittest.TestCase):
         js = w[w.index("function judgeState(w)"):]
         self.assertIn("if (stWatch !== w) { return; }", js)
         self.assertIn("if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key", js)
-        self.assertIn("if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }", js)
-        self.assertIn('window.addEventListener("pagehide", () => { okWatch = null; stopState(); }, true);', src)
+        self.assertIn("if (kindState(p, w.kind) === w.before) {\n      toast(MSG_X_SAME[w.kind]);", js)
+        self.assertIn('window.addEventListener("pagehide", clearOffer, true);', src)
+        self.assertIn("function clearOffer() {\n    okWatch = null;\n    stopState();", src)
         ok = src[src.index('if (a === "ok" && acting) {'):src.index("const feed = feedMode();")]
         self.assertIn("} else { watchOk(e, ae); }", ok)
         ck = src[src.index('window.addEventListener("click", (e) => {'):]
@@ -200,7 +201,7 @@ class TestOkEndToEnd(unittest.TestCase):
             "role_button_claim": ('    if (btn.tagName === "BUTTON") {\n', "    {\n", "[role=button] : page"),
             "no_key_check": ('if (e.key === "Select" || e.key === "Accept") { toast(MSG_OK_KEY); return; }', "",
                              "Select : dit, jamais remplacé"),
-            "no_same_toast": ("if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }", "",
+            "no_same_toast": ("toast(MSG_X_SAME[w.kind]);", "",
                               "clic natif ignoré : dit"),
             "blame_any_post": ("if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key || "
                                "dialogOpen() ||\n        actKey !== w.key || actKind !== w.kind || !NAV || !NAV.renderedPost(p)) { return; }", "",

@@ -1822,6 +1822,13 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.8.2 — X, autre chemin pour aimer.** Dans la tuile X, OK sur le cœur reste natif. Si le cœur reste vide,
+la barre propose **→→ Aimer via X** (→ seulement sans signet). Le premier → garde Enregistrer quand il est présent.
+Sur **Aimer via X**, OK ouvre dans le même onglet la [page officielle de X](https://docs.x.com/x-for-websites/web-intents/overview#like-a-tweet)
+pour le post choisi. Vérifier le post et décider dans X ; ← annule avant l’ouverture. Aucun clic de remplacement,
+aucun nouvel essai automatique, aucune API. L’option disparaît en cas de cible incertaine. L’état du cœur à l’écran
+ne certifie pas l’enregistrement sur le compte. La disponibilité de cette page dépend de X.
+
 **0.8.1 — Notes.** L’accueil Cinéma et la fiche du film affichent les notes disponibles sur 10, IMDb puis TMDb, séparément. Une note absente n’est remplacée ni par un zéro ni par celle de l’autre source.
 
 **0.8.0 — Cinéma.** Sur la TV, ← → change d’ambiance, ↓ montre jusqu’à trois choix dans cette

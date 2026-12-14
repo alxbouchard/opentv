@@ -1,24 +1,14 @@
 /* OpenTV X TV Mode — Retour / Accueil sur TOUTE page x.com (cadre principal), connexion et vérifications comprises,
  * et navigation à la télécommande des pages SANS fil (connexion, accueil déconnecté, vérifications).
- *
- * Script autonome, injecté dès document_start : il ne dépend ni du fil (x.js), ni du chargement complet de la page
- * (une page de connexion blanche ou lente ramène quand même à OpenTV). Touches réelles du kiosque (même table que
- * ui/keys.js) : Échap, BrowserBack/GoBack, Close/Exit (Exit CEC -> XF86Close), Retour arrière hors champ de saisie,
- * et Alt+← (raccourci « page précédente » de Chromium, intercepté pour suivre le même contrat).
  * NB terrain : la touche Retour Samsung (KEY_EXIT) n'atteint JAMAIS la page (Chromium/Wayland) : relayée par
  * opentv-x-escape (témoin « X ouvert » posé par /tv) puis traitée par xremote.js, jamais par ce script.
- *  Accueil  (BrowserHome/GoHome partout ; Home/Début hors champ de saisie) : retour à OpenTV /tv.
- *  Retour   racine (accueil, explorer…), connexion, vérification de compte : retour DIRECT à OpenTV /tv, même depuis
- *           un champ de saisie (Retour arrière y efface toujours un caractère) ; autre page (post, fil de réponses,
- *           modale routée de X) : page précédente SEULEMENT si une entrée x.com précédente existe réellement
- *           (API Navigation), sinon OpenTV /tv ; filet : si rien ne change en BACK_FAILSAFE_MS, OpenTV /tv.
+ *  Accueil ou Retour à la racine : OpenTV. Retour sur un post : historique de même origine, sinon OpenTV.
  *  Connexion ou colonne sans publication : flèches entre contrôles visibles ; la modale a priorité sur le fil.
  *  Connexion : focus générique/passkey, jamais fournisseur ou inscription ; réarmement borné après geste réel.
  *  OK natif sur le contrôle choisi ; repli ARIA en connexion seulement, jamais en récupération.
  *  Les champs conservent l’édition native. ↑ ↓ quittent un champ simple, ou multiligne avant saisie réelle.
  *  Anneau et consigne : nav.css avec repli CSSOM. Voir docs/opentv-x-empty-feed.md pour la récupération.
  *  Sonde : mode, visibilité, focus et compteurs d’appuis hors saisie ; jamais de texte, URL ni code de touche.
- *  Débit borné par PROBE_MIN_MS, battement BEAT_MS sans plafond par document ; pagehide vide l’envoi en attente.
  * Touches synthétiques (non fiables) : jamais d'action. Aucune lecture de contenu hors libellés des contrôles.
  */
 (() => {
@@ -39,7 +29,6 @@
   // traitées par OpenTV, champs où Alex a réellement tapé. Objet figé, non réinscriptible.
   const handledKeys = new WeakSet();
   const typedFields = new WeakSet();
-
   function keyAction(e) {
     if (!e || e.isComposing) { return null; }
     if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowLeft" || e.keyCode === 37)) { return "back"; }
@@ -78,7 +67,7 @@
     history.back();   // ferme la vue de post / la modale routée de X
     backTimer = setTimeout(() => { if (location.href === before) { goHome(); } }, BACK_FAILSAFE_MS);
   }
-  // ---------------------------------------------------------------- mode « contrôles » (pages sans fil)
+  function intentPage() { return /^\/intent\/like\/?$/.test(location.pathname); }
   const COLUMN_SEL = '[data-testid="primaryColumn"]';
   const CONTROL_SEL = 'a[href], button, input:not([type="hidden"]), textarea, select, summary, [role="button"], ' +
     '[role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]';
@@ -177,7 +166,6 @@
   const SEEN_MAX = 2000;   // contrôles instantanés au clic ; au-delà : rien d'armé (fail closed)
   let loginArm = null;   // { until, seen, timer } : seen = TOUS les contrôles présents au clic, visibles ou non
   let armSpent = false;
-
   // fenêtre modale VISIBLE la plus récente (X l'ajoute à la fin de ses calques) ; null sinon
   function modalDialog() {
     if (!document.body) { return null; }
@@ -189,6 +177,7 @@
   function pageMode() {
     if (!document.body) { return "loading"; }
     if (modalDialog()) { return "dialog"; }
+    if (intentPage()) { return "controls"; }
     if (feedReady()) { return "feed"; }
     return document.querySelector(COLUMN_SEL) ? "recovery" : "controls";
   }
@@ -226,7 +215,7 @@
   }
   function feedReady() {
     const col = document.querySelector(COLUMN_SEL);
-    return !!col && Array.from(col.querySelectorAll(POST_SEL)).some(renderedPost);
+    return !intentPage() && !!col && Array.from(col.querySelectorAll(POST_SEL)).some(renderedPost);
   }
   function loginMode() { const m = pageMode(); return m === "dialog" || m === "controls"; }
   function scope() { return modalDialog() || document.body; }
@@ -322,7 +311,7 @@
       if (loginHelp) { loginHelp.remove(); loginHelp = null; }
       return;
     }
-    const text = EMPTY && EMPTY.empty() ? EMPTY.hint() : HELP_TEXT;
+    const text = intentPage() ? "↑ ↓ Choisir · OK Valider dans X · Retour Revenir" : EMPTY && EMPTY.empty() ? EMPTY.hint() : HELP_TEXT;
     if (loginHelp && loginHelp.isConnected) {
       if (loginHelp.textContent !== text) { loginHelp.textContent = text; }
       return;
@@ -376,7 +365,7 @@
   function onKeyLate(e) {
     const p = pendingOk;
     pendingOk = null;
-    if (!p || p.ev !== e || e.defaultPrevented || !e.isTrusted) { return; }   // même touche réelle seulement
+    if (!p || p.ev !== e || e.defaultPrevented || !e.isTrusted || intentPage()) { return; }   // même touche réelle seulement
     if (document.activeElement !== p.el || !p.el.isConnected || pageMode() !== p.mode) { return; }
     markHandled(e);
     p.el.click();
@@ -402,7 +391,7 @@
     }
     // A blank timeline is NOT login: only the site's keyboard handler or Chromium may activate.
     // Snapshot the mode too: a login fallback cannot leak across a synchronous DOM transition.
-    if (mode !== "recovery" && okKey(e) && !e.repeat) {
+    if (mode !== "recovery" && okKey(e) && !e.repeat && !intentPage()) {
       if (!ae || editable(ae) || NATIVE_RE.test(ae.tagName)) { return false; }   // natif : Chromium active (humain)
       const role = ae.getAttribute("role") || "";
       if (/^(button|link|checkbox|radio|switch|tab|menuitem|option)$/.test(role)) { pendingOk = { el: ae, ev: e, mode: mode }; }
@@ -412,6 +401,7 @@
   // clic de confiance sur l'entrée générique « Sign in » reconnue (visible, dans la portée) : arme UNE fois
   function onActivate(e) {
     if (!e.isTrusted || armSpent || e.button !== 0 || !loginMode()) { return; }
+    if (intentPage()) { return; }
     const t = e.target instanceof Element ? e.target.closest(CONTROL_SEL) : null;
     if (!t || preferRank(label(t), hrefOf(t)) !== RANK_LOGIN) { return; }
     if (!controls().includes(t)) { return; }
@@ -448,7 +438,7 @@
       return;
     }
     if (tvFocus && !tvFocus.isConnected) { tvFocus = null; }
-    if (mode === "recovery") { disarm(); return; }   // no login preference/re-arm in a blank timeline
+    if (mode === "recovery" || intentPage()) { disarm(); return; }   // no login preference/re-arm in a blank timeline
     const ae = document.activeElement;
     const none = !ae || ae === document.body || ae === document.documentElement;
     if (loginArm && performance.now() >= loginArm.until) { disarm(); }
@@ -468,7 +458,6 @@
     }
   }
   function schedule() { if (!refreshTimer) { refreshTimer = setTimeout(refresh, 200); } }
-
   // ---------------------------------------------------------------- sonde canari (0.7.8) : preuve, jamais une action
   const PROBE_MIN_MS = 400;
   const BEAT_MS = 30000;
@@ -496,6 +485,7 @@
   }
   // départ de la page : l'instantané EN ATTENTE part sans attendre PROBE_MIN_MS (au mieux) ; rien de nouveau capturé
   function probeLeave() {
+    ownPress = null;
     if (!probe.timer) { return; }
     clearTimeout(probe.timer);
     probeFlush();
@@ -523,11 +513,22 @@
     const k = typeof e.key === "string" ? e.key : "";
     if (k.length === 1 || k === "Backspace" || k === "Delete" || e.isComposing) { typedFields.add(ae); }
   }
-
+  // Un OK tenu depuis le fil n’est pas une confirmation, même si X écoute au relâchement.
+  let ownPress = null;
+  function intentPress(e) {
+    if (!e.isTrusted || !intentPage() || !okKey(e)) { return; }
+    const down = e.type === "keydown";
+    const pass = down ? !e.repeat : ownPress === e.target;
+    if (!down || pass) { ownPress = down ? e.target : null; }
+    if (!pass) { e.preventDefault(); e.stopImmediatePropagation(); markHandled(e); }
+  }
+  window.addEventListener("keyup", intentPress, true);
   function onKey(e) {
     pendingOk = null;
+    intentPress(e);
     probeKey(e);
-    if (!e.isTrusted) { return; }   // touche synthétique d'une page (script de X ou injecté) : jamais d'action OpenTV
+    if (!e.isTrusted) { return; }
+    if (handledKeys.has(e)) { return; }
     userActed = true;
     disarm();   // touche réelle après le clic : le réarmement ne déplace plus rien
     const eh = entryHook();
@@ -574,5 +575,6 @@
   if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", schedule); } else { schedule(); }
   window.addEventListener("load", schedule);
   window.addEventListener("pagehide", probeLeave, true);
+  window.addEventListener("blur", () => { ownPress = null; });
   setInterval(() => probeSend("beat"), BEAT_MS);   // toujours (< TTL 120 s) : doc_focus/visible expliquent un silence
 })();

@@ -198,3 +198,11 @@ html.otvx-tv .otvx-toast {
 html.otvx-tv .otvx-toast[hidden] {
   display: none !important;
 }
+/* Option explicitement choisie, aucun bouton du post au focus. */
+html.otvx-tv .otvx-help.otvx-via b:first-child {
+  background: #194d76;
+  color: #fff !important;
+  padding: .1em .65em;
+  border-radius: 1em;
+  outline: 3px solid #fff;
+}

@@ -125,6 +125,8 @@
   let okWatch = null;
   // état affiché du MÊME genre sur le MÊME post (permalien du choix) au moment de l'OK : { post, key, kind, before, timer }
   let stWatch = null;
+  let lostOffer = false;   // une séquence →→ OK en cours ne doit jamais retirer un J’aime tardif
+  let offer = null;   // alternative manuelle éphémère, attachée à cette sélection uniquement
   let leftGuardUntil = 0;
   // mode son : vidéo choisie (nœud) et permalien du post au moment du choix ; jamais une autre vidéo
   let sndEl = null;
@@ -146,7 +148,8 @@
     return !!el && (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|SUMMARY)$/.test(el.tagName) || el.isContentEditable ||
                     /^(button|link|menuitem|tab|checkbox|switch|option)$/.test(el.getAttribute("role") || ""));
   }
-  function feedMode() { return !!document.querySelector(COLUMN_SEL); }
+  function inIntent() { return /^\/intent\/like\/?$/.test(location.pathname); }
+  function feedMode() { return !inIntent() && !!document.querySelector(COLUMN_SEL); }
   function shown(el) {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
@@ -208,6 +211,7 @@
   function ensureHelp(on) {
     const mode = on ? (sndEl ? (sndEl.muted ? "snd0" : "snd1") : actEl ? (kindOf(actEl) === 2 ? "m:" + muteLabel(actEl) : "act:" + ACTION_TESTIDS.indexOf(actEl.getAttribute("data-testid")))
       : soundTarget(focused) ? "postv" : "post") : "";
+    const hint = !offer ? "" : offer.selected ? "via" : actEl === offer.last ? "→" : "→→";
     if (on && (!help || !help.isConnected)) {
       help = el("div", "otvx-help");
       help.setAttribute("aria-hidden", "true");
@@ -217,10 +221,13 @@
       help.remove();
       help = null;
     }
-    if (!help || helpMode === mode) { return; }
-    helpMode = mode;
+    if (!help || helpMode === mode + hint) { return; }
+    helpMode = mode + hint;
     help.textContent = "";
-    (mode.startsWith("act:") ? HELP_ACT.map((h) => h[0] === "OK" ? ["OK", ACTION_HINTS[Number(mode.slice(4))] || "Vérifier le bouton"] : h)
+    help.classList.toggle("otvx-via", hint === "via");
+    (hint === "via" ? [["Aimer via X", ""], ["OK", "Ouvrir la page de X"], ["←", "Annuler"], ["→", "Suivant"]]
+      : hint ? [[hint, "Aimer via X"], ["OK", ACTION_HINTS[Number(mode.slice(4))]], ["←", "Revenir au post"]]
+      : mode.startsWith("act:") ? HELP_ACT.map((h) => h[0] === "OK" ? ["OK", ACTION_HINTS[Number(mode.slice(4))] || "Vérifier le bouton"] : h)
       : mode === "postv" ? HELP_POST_V : mode === "post" ? HELP_POST :
       mode.startsWith("m:") ? HELP_MUTE(mode.slice(2)) : HELP_SND(mode === "snd1"))
       .forEach((h, i) => {
@@ -386,11 +393,13 @@
     ensureHelp(true);
   }
   function exitActions() {
+    const hadOffer = !!offer;
+    offer = null;
     exitSound();
     if (actEl && document.activeElement === actEl) { actEl.blur(); }
     if (actEl) { clearActMarks(null); }
     if (focused) { focused.removeAttribute(ACTING_ATTR); }
-    const was = !!actEl;
+    const was = !!actEl || hadOffer;
     actEl = null;
     actKey = null;
     actKind = -1;
@@ -435,6 +444,18 @@
     if (!focused || !focused.isConnected || permalink(focused) !== actKey) { exitActions(); toast(MSG_STALE); return; }
     const list = actions(focused);
     if (!list.length) { exitActions(); toast(MSG_NOACT); return; }
+    if (offer) {
+      if (!actionValid(actEl) || !offerValid()) { loseOffer(); return; }
+      if (actEl === offer.last) {
+        const picked = offer;
+        exitActions();   // aucun vrai bouton ne reste au focus pour le prochain OK
+        picked.selected = true;
+        offer = picked;
+        ensureHelp(true);
+        if (toastEl && toastEl.textContent === MSG_X_SAME[0]) { toastEl.hidden = true; }
+        return;
+      }
+    }
     const i = list.indexOf(actEl);
     const v = soundTarget(focused);
     if (v && i === list.length - 1 && kindOf(actEl) !== 2) { enterSound(v); return; }   // repli sans bouton son natif
@@ -455,6 +476,7 @@
   // (keyup), aucun clic attendu. Ensuite (clic vu, ou [role=button]) : état AFFICHÉ du même genre relu après STATE_MS
   // sur le même post ; inchangé -> constat « OK reçu, mais X n'a pas changé … ». Bouton son : hors de ce suivi.
   function watchOk(e, btn) {
+    if (offer) { offer = null; ensureHelp(true); }
     okWatch = null;
     stopState();
     if (actKind > 1) { return; }
@@ -495,7 +517,10 @@
     // post, sélection ou permalien changés, fenêtre modale : rien n'est reproché à X
     if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key || dialogOpen() ||
         actKey !== w.key || actKind !== w.kind || !NAV || !NAV.renderedPost(p)) { return; }
-    if (kindState(p, w.kind) === w.before) { toast(MSG_X_SAME[w.kind]); }
+    if (kindState(p, w.kind) === w.before) {
+      toast(MSG_X_SAME[w.kind]);
+      if (w.kind === 0 && actionValid(document.activeElement)) { offerIntent(w); }
+    }
   }
 
   // ---- son (→ après le dernier bouton) : l'UNIQUE <video> propre, visible, hors post cité, du post choisi. Post cité
@@ -556,6 +581,67 @@
     if (list.length) { actKey = sndKey; focusAction(list[0]); }
   }
 
+  // Web Intent officiel : uniquement le permalien horodaté de l'auteur, jamais une citation ni le texte.
+  // On garde l'identifiant en chaîne : les identifiants X dépassent la précision des Number.
+  function ownId(post, key) {
+    const links = own(post, 'a[href*="/status/"]').filter(a => a.querySelector("time") &&
+      !a.parentElement.closest('[role="link"]') && !quotedMedia(post, a));
+    if (links.length !== 1 || !usable(links[0]) || !PERMALINK_RE.test(key)) { return null; }
+    const raw = links[0].getAttribute("href"), id = key.split("/")[3];
+    return (raw === key || raw === "https://x.com" + key) && /^[1-9][0-9]{0,19}$/.test(id) ? id : null;
+  }
+  function offerIntent(w) {
+    const buttons = actions(w.post).filter(b => kindOf(b) < 2);
+    if (buttons.length < 1 || buttons.length > 2 || buttons[0] !== actEl ||
+        (buttons.length === 2 && kindOf(buttons[1]) !== 1)) { return; }
+    offer = { post: w.post, key: w.key, heart: actEl, last: buttons[buttons.length - 1], selected: false };
+    if (!offerValid()) { offer = null; return; }
+    ensureHelp(true);
+  }
+  function offerValid() {
+    const o = offer, p = focused;
+    if (!o || !p || p !== o.post || !p.isConnected || !topLevel(p) || p.closest(COLUMN_SEL) !== document.querySelector(COLUMN_SEL) ||
+        !p.closest(COLUMN_SEL) || inIntent() ||
+        location.origin !== "https://x.com" || document.hidden || !document.hasFocus() || dialogOpen() ||
+        !NAV || !NAV.renderedPost(p) || focusedKey !== o.key || permalink(p) !== o.key || !ownId(p, o.key)) { return false; }
+    const heartBox = o.heart.getBoundingClientRect();
+    if (heartBox.bottom <= 0 || heartBox.top >= innerHeight || heartBox.left >= innerWidth || heartBox.right <= 0) { return false; }
+    const state = kindState(p, 0), bs = actions(p).filter(b => kindOf(b) < 2);
+    return (state === ACTION_TESTIDS[0] + "|" || state === ACTION_TESTIDS[0] + "|false") &&
+      !o.heart.closest('[role="link"]') && !quotedMedia(p, o.heart) &&
+      (o.last === o.heart || (kindOf(o.last) === 1 && !o.last.closest('[role="link"]') && !quotedMedia(p, o.last))) &&
+      bs[0] === o.heart && bs.length === (o.last === o.heart ? 1 : 2) && bs[bs.length - 1] === o.last;
+  }
+  function loseOffer() {
+    quitActions();
+    lostOffer = true;
+    toast(MSG_STALE);
+  }
+  function intentKey(a, e) {
+    const ae = document.activeElement;
+    if (e.repeat) { return; }
+    if (a === "left") { exitActions(); leftGuardUntil = performance.now() + LEFT_GUARD_MS; return; }
+    if ((ae !== document.body && ae !== document.documentElement) || !offerValid()) {
+      loseOffer(); return;
+    }
+    if (a === "ok") {
+      if (!e.isTrusted || e.defaultPrevented || !help || !help.isConnected || !shown(help) ||
+          !help.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+          !help.classList.contains("otvx-via")) { quitActions(); return; }
+      const id = ownId(focused, offer.key);
+      quitActions();
+      if (id) { location.assign("https://x.com/intent/like?tweet_id=" + id); }
+      return;
+    }
+    exitActions();
+    if (a === "right") {
+      const mute = nativeMute(focused), v = soundTarget(focused);
+      if (mute) { actKey = focusedKey; focusAction(mute); }
+      else if (v) { enterSound(v); }
+      else { enterActions(); }
+    } else { move(a === "up" ? -1 : 1); }
+  }
+
   // ---- OK : permalien du post au focus (même origine, format exact)
   function permalink(post) {
     const a = own(post, 'a[href*="/status/"]').find((x) => x.querySelector("time")) || null;
@@ -613,9 +699,26 @@
 
   function onKey(e) {
     if (!e.isTrusted) { return; }   // touche synthétique d'une page (script de X ou injecté) : jamais d'action OpenTV
+    if (inIntent()) { return; }   // la décision est laissée à la page de X
     const a = keyAction(e);
     if (!a) { return; }
     const ae = document.activeElement;
+    if (offer && !offerValid()) { loseOffer(); }
+    if (lostOffer && !dialogOpen() && !editable(ae) && feedMode() && NAV.feedReady()) {
+      if (a === "up" || a === "down") { lostOffer = false; }
+      else {
+        e.preventDefault(); e.stopImmediatePropagation(); NAV.markHandled(e);
+        if (a === "left") { lostOffer = false; leftGuardUntil = performance.now() + LEFT_GUARD_MS; }
+        else if (!e.repeat) { toast(MSG_STALE); }
+        return;
+      }
+    }
+    if (offer && offer.selected) {
+      if (editable(ae)) { quitActions(); return; }
+      intentKey(a, e);
+      e.preventDefault(); e.stopImmediatePropagation(); NAV.markHandled(e);
+      return;
+    }
     const acting = actionButton(ae) || (!!actEl && ae === actEl);
     // Chromium retains native focus through recycling, even at opacity:0. Validate OK before
     // yielding to recovery (including a focus restored by the site AFTER refresh). Controls
@@ -693,6 +796,7 @@
     document.documentElement.classList.toggle("otvx-tv", on);
     markLanes(on);
     if (focused && !focused.isConnected) { focused = null; focusedKey = null; }
+    if (offer && !offerValid()) { loseOffer(); }
     if (actEl && document.activeElement !== actEl) {
       // X a remplacé le bouton (J'aime -> Aimé) dans le MÊME post : focus remis au bouton du même genre ; sinon mode
       // quitté, ← immédiat absorbé (garde de sortie) et OK consommé jusqu'à une flèche
@@ -717,7 +821,7 @@
   });
   observer.observe(document.documentElement, { childList: true, characterData: true, subtree: true, attributes: true,
     attributeFilter: ["hidden", "inert", "aria-hidden", "aria-busy", "data-testid", "role", "style", "class",
-                    "aria-label"] });
+                    "aria-label", "aria-pressed", "href"] });
   window.addEventListener("keydown", onKey, true);
   // message de X glissé par animation/transition CSS (aucune mutation DOM) : géométrie relue à la fin du mouvement
   document.addEventListener("animationend", yieldHelp, true);
@@ -728,7 +832,7 @@
   // native keyboard click. Veto that default action too; never dispatch or replace it. A veto is visible: the mode
   // is left (ring and « OK Activer » removed) and OK is consumed until an arrow, never a silent dead button.
   window.addEventListener("click", (e) => {
-    if (!e.isTrusted || e.detail !== 0 || !(actionButton(e.target) || e.target === actEl)) { return; }
+    if (inIntent() || !e.isTrusted || e.detail !== 0 || !(actionButton(e.target) || e.target === actEl)) { return; }
     if (e.target !== document.activeElement || !actionValid(e.target) || dialogOpen()) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -741,6 +845,12 @@
     if (okWatch && okWatch.btn === e.target) { okWatch.clicked = true; }
   }, true);
   window.addEventListener("keyup", okReleased, true);
-  window.addEventListener("pagehide", () => { okWatch = null; stopState(); }, true);
+  function clearOffer() {
+    okWatch = null;
+    stopState();
+    if (offer) { quitActions(); lostOffer = true; }
+  }
+  window.addEventListener("blur", clearOffer);
+  window.addEventListener("pagehide", clearOffer, true);
   refresh();
 })();
