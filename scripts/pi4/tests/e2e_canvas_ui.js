@@ -92,6 +92,7 @@ class Fake {
     }
     if (p.indexOf("/static/") === 0) {
       const name = p.slice(8), types = { "tv.js": "application/javascript", "keys.js": "application/javascript",
+        "cinema.js": "application/javascript", "cinema.css": "text/css",
         "canvas.js": "application/javascript", "qrcode.js": "application/javascript", "tv.css": "text/css" };
       if (!types[name]) { return route.fulfill({ status: 404, body: "introuvable" }); }
       let body = this.file(name);

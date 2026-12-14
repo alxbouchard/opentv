@@ -1,5 +1,6 @@
 """Test écran synthétique du service réel. Pas de compte, de source externe ni de lecteur réel."""
 import os
+from datetime import datetime
 from pathlib import Path
 import json
 import tempfile
@@ -39,6 +40,8 @@ def fixture(tc, remote=True):
     cache.chmod(0o600)
     a = make_app(tc, OPENTV_CATALOGUE_FILE=str(cat), OPENTV_REMOTE_ENABLED='1' if remote else '0',
                  OPENTV_X_TRIAL='1', OPENTV_X_ACCOUNT='1')
+    # Horloge du moteur et du navigateur identiques même pour les essais lancés après 22 h.
+    a.foryou.tv.clock = a.foryou.clock = lambda: datetime(2026, 5, 4, 20, 8).timestamp()
     config.save_device(a.cfg, {'name': 'Salon'})
     a.reload_device()
     a.tick()
