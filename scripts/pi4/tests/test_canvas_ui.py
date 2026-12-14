@@ -327,7 +327,7 @@ class TestTvHtmlStatic(unittest.TestCase):
         self.assertNotRegex(html, r"<script(?![^>]*\bsrc=)")         # aucun script en ligne
         self.assertNotRegex(html, r"<style|style=")
         scripts = re.findall(r'<script src="([^"]+)"', html)
-        self.assertEqual(scripts, ["/static/qrcode.js", "/static/keys.js", "/static/canvas.js", "/static/tv.js"])
+        self.assertEqual(scripts, ["/static/qrcode.js", "/static/keys.js", "/static/canvas.js", "/static/cinema.js", "/static/tv.js"])
         bg = re.search(r'<div id="bg"[^>]*>(.*?)\n  </div>', html, re.S).group(1)
         self.assertLess(bg.index('id="cvwall"'), bg.index('id="bgShade"'))   # couches SOUS le voile
         for cls in ("cv-base", "cv-l cv-l1", "cv-l cv-l2", "cv-l cv-l3"):
@@ -340,7 +340,7 @@ class TestTvHtmlStatic(unittest.TestCase):
 
     def test_static_allowlist_and_csp(self):
         self.assertEqual(web.TV_STATIC["canvas.js"], "application/javascript; charset=utf-8")
-        self.assertEqual(set(web.TV_STATIC), {"tv.js", "keys.js", "canvas.js", "tv.css", "qrcode.js", "setup.css"})
+        self.assertEqual(set(web.TV_STATIC), {"tv.js", "keys.js", "canvas.js", "tv.css", "qrcode.js", "setup.css", "cinema.js", "cinema.css"})
         self.assertEqual(web.TV_CSP, "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: "
                                      "https:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
                                      "frame-ancestors 'none'")

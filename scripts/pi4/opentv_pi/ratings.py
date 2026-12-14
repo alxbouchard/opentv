@@ -48,7 +48,7 @@ import stat
 import time
 import urllib.parse
 
-from . import agents, fsutil
+from . import agents, cinema_meta, fsutil
 from . import catalogue as cat
 
 UNIT = "opentv-catalogue-ratings.service"
@@ -531,7 +531,8 @@ def run(cfg, fetch=None, clock=time.time, mono=time.monotonic, log=_noop, engine
                 res["retry_attempts"] = 0
             try:
                 cat._cleanup(dfd, name)
-                res.update(_run_locked(cfg, dfd, d, name, fetch, clock, mono, log, engine, bridge, sleep))
+                res.update(_run_locked(cfg, dfd, d, name, fetch, clock, mono, log, engine, bridge, sleep,
+                                       cinema=not retry))
             except Refused as e:
                 res.update(result=e.code)
                 if e.why:
@@ -560,7 +561,7 @@ def _load_state(dfd, name):
     return {"v": 1, "items": {}}
 
 
-def _run_locked(cfg, dfd, d, name, fetch, clock, mono, log, engine, bridge, sleep):
+def _run_locked(cfg, dfd, d, name, fetch, clock, mono, log, engine, bridge, sleep, cinema=True):
     # 1) suspendu après un retour arrière : rien (ni jeton lu, ni requête, ni moteur chargé)
     if cat._hold_state(dfd, name) is not None:
         return {"ok": True, "result": "held", "held": True}
@@ -591,7 +592,8 @@ def _run_locked(cfg, dfd, d, name, fetch, clock, mono, log, engine, bridge, slee
     finally:
         env.clear()
     # toute exception de transport (même d'un fetch injecté) devient TmdbError : erreur d'élément, jamais une trace
-    fetch = _transport_safe(engine)(fetch or guarded_fetch(engine, mono() + DEADLINE_S, mono=mono))
+    deadline = mono() + DEADLINE_S
+    fetch = _transport_safe(engine)(fetch or guarded_fetch(engine, deadline, mono=mono))
     client = engine.Client(cred, fetch=fetch, max_requests=cfg.tmdb_max_requests, monotonic=mono, sleep=sleep)
     cred = None
     # 5) enrichissement en mémoire (champs tmdb_* seulement), horodatages dans l'état séparé
@@ -608,7 +610,6 @@ def _run_locked(cfg, dfd, d, name, fetch, clock, mono, log, engine, bridge, slee
         raise Refused("catalogue_invalid", "engine")
     finally:
         requests = client.requests
-        client = None
     # 6) contrôles du candidat
     if engine._strip(doc) != engine._strip(new):
         raise Refused("invalid_candidate", "non_tmdb_change")
@@ -652,6 +653,17 @@ def _run_locked(cfg, dfd, d, name, fetch, clock, mono, log, engine, bridge, slee
     else:
         out["ok"] = True
         out["result"] = "updated" if out["wrote"] else "unchanged"
+    if cinema and out["ok"] and out["complete"]:
+        # Optional cache runs only AFTER all catalogue/rating validation and writes.
+        # Same guarded client, quota, pacing and whole-pass monotonic deadline.
+        try:
+            cinema_meta.update(dfd, name, [it for it in new_items if engine.valid_tmdb_fields(it)],
+                               client, now=clock(), deadline=deadline, mono=mono)
+        except Exception:
+            pass  # sidecar is optional; never invalidate already committed ratings
+        requests = client.requests
+        out["requests"] = requests
+    client = None
     log("catalogue_ratings_done", result=out["result"], items=out["items"], rated=out["rated"],
         pending=out["pending"], errors=out["errors"], requests=requests)
     return out

@@ -1,0 +1,56 @@
+/* Cinéma : seulement après lecture d’un cache local validé. Le Canvas reste le fond de secours. */
+#cinemaArt, #cinemaArt img { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+#cinemaArt img { object-fit: cover; opacity: 0; transition: opacity .38s ease-out, transform 12s ease-out; }
+#cinemaArt img.live { opacity: 1; transform: scale(1.055); }
+#cinemaAction { display: none; }
+#app[data-cinema] { --light: #ffcea4; --wash: 12,48,65; }
+#app[data-cinema="spectacle"], #app[data-cinema="court"] { --light: #9df2f3; --wash: 0,89,113; }
+#app[data-cinema="rire"], #app[data-cinema="duo"] { --light: #ffcfaf; --wash: 128,47,36; }
+#app[data-cinema="surprise"] { --light: #e0cbff; --wash: 67,34,102; }
+#app[data-cinema] #bgShade { background: linear-gradient(0deg,#050810 1%,rgba(5,8,16,.74) 21%,transparent 60%),
+  linear-gradient(90deg,rgba(3,7,14,.94),rgba(4,7,14,.68) 35%,transparent 78%),
+  linear-gradient(180deg,rgba(3,7,14,.58),transparent 32%),
+  radial-gradient(ellipse at left center,rgba(var(--wash),.62),transparent 80%); }
+#app[data-cinema] header { flex-basis: 185px; height: 185px; }
+#app[data-cinema] .clockbox { display: flex; gap: 26px; align-items: center; }
+#app[data-cinema] .clock { font-size: 65px; }
+#app[data-cinema] .dateline { border-left: 1px solid #ffffff69; margin: 0; padding-left: 26px; }
+#app[data-cinema] .date { font-size: 23px; }
+#app[data-cinema] .hero { flex-basis: 431px; }
+#app[data-cinema] .htext { width: 1050px; justify-content: center; }
+#app[data-cinema] .kicker { color: var(--light); letter-spacing: 4px; font-size: 23px; font-weight: 700;
+  text-transform: uppercase; margin-bottom: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#app[data-cinema] .kicker::before { content: ""; display: inline-block; width: 46px; height: 2px;
+  background: currentColor; margin: 0 14px 7px 0; }
+#app[data-cinema] .htitle { font: normal 100px/1.06 Georgia, "Liberation Serif", serif; letter-spacing: -2px;
+  margin: 0 0 16px; overflow-wrap: anywhere; text-shadow: 0 2px 14px #0006; }
+#app[data-cinema="rire"] .htitle, #app[data-cinema="duo"] .htitle { font-style: italic; padding: 0 8px 0 3px; }
+#app[data-cinema="spectacle"] .htitle, #app[data-cinema="court"] .htitle { font: 300 87px/1.1 sans-serif; letter-spacing: 1px; }
+#app[data-cinema] .htitle.long { font-size: 59px; }
+#app[data-cinema] .htitle.compact { font-size: 53px; }
+#app[data-cinema] .hmeta { font-size: 28px; white-space: pre; margin: 0 0 19px; }
+#app[data-cinema] .hmeta b { color: var(--light); margin-left: 22px; }
+#app[data-cinema] .hdesc { font-size: 30px; line-height: 1.35; width: 880px; color: #f2f4f7; }
+#app[data-cinema] .hero:not(.msg) #cinemaAction { display: flex; align-items: center; gap: 26px; margin: 26px 0 0; }
+#cinemaOK { border-radius: 60px; background: #fff; color: #0a111b; font-size: 28px; padding: 16px 35px; white-space: pre; }
+#cinemaHint { white-space: pre; font-size: 23px; }
+#app[data-cinema] .row:not(.current) { visibility: hidden; }
+#app[data-cinema] .row h2 { margin-top: 8px; font-size: 29px; }
+.row[data-wide] .strip { gap: 25px; }
+.row[data-wide] .card { width: calc((100% - 50px)/3); flex-basis: calc((100% - 50px)/3); height: 196px;
+  border: 2px solid #ffffff30; border-radius: 26px; }
+.row[data-wide] .card.focused { transform: scale(1.035); border-color: white; box-shadow: 0 0 0 3px white,0 0 38px #0007; }
+.row[data-wide] .info { padding: 0 26px; top: 0; display: flex; flex-direction: column; justify-content: center;
+  background: linear-gradient(90deg,#040913f5,#040913b5 46%,#04091315); }
+.row[data-wide] .info .t { font-size: 32px; font-weight: 650; letter-spacing: -.6px; }
+.row[data-wide] .info .y { font-size: 23px; margin-top: 9px; color: #edf0f5; }
+.row[data-wide] .info .r { display: none; }
+.row[data-wide] .marks { z-index: 1; }
+.cv-preview #cinemaArt, .cv-setup #cinemaArt, [data-hold="setup"] #cinemaArt { display: none; }
+.cv-static #cinemaArt img, .cv-paused #cinemaArt img, .cv-m-off #cinemaArt img,
+[data-hold] #cinemaArt img, [data-cv-degraded="1"] #cinemaArt img { transition: none; transform: none; }
+#app[data-cinema] .hero:not(.msg) .htitle:not(.long):not(.compact) { -webkit-line-clamp: 1; }
+@media (prefers-reduced-motion: reduce) {
+  #cinemaArt img, #cinemaArt img.live { transition: none; transform: none; }
+  #app[data-cinema] .rowsin, .row[data-wide] .strip, .row[data-wide] .card { transition: none; }
+}

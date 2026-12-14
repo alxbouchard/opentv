@@ -16,7 +16,7 @@ import time
 from . import (VERSION, agents, bootid, canvas_tools, canvas_tv, cec, config, fsutil, musesetup, netjobs, netstate,
                nethelper, peeruid, phoneremote, tools, tvcontrol, validate, wifiscan)
 from .foryou import ForYou, EngineError
-from . import poweroff, promotion, xaccount, xaccountlink, xcontext, xentry, xescape, xprobe
+from . import cinema_meta, poweroff, promotion, xaccount, xaccountlink, xcontext, xentry, xescape, xprobe
 from . import source as sourcemod
 from .playback import Playback
 from .playerclient import PlayerClient
@@ -1167,12 +1167,12 @@ class App:
                     "actions": {"pending": [] if self.setup_mode else self.tv_actions.pending()}}
 
     def _catalogue_sig(self):
-        """Signature du catalogue (périphérique, inode, taille, mtime_ns) ; None si illisible (repli : TTL seul)."""
+        """Signature du catalogue + cache Cinéma ; None si catalogue illisible (repli : TTL)."""
         try:
             st = os.stat(self.cfg.catalogue_file)
         except (OSError, ValueError):
             return None
-        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, cinema_meta.signature(self.cfg.catalogue_file)
 
     def _fy_rebuild(self):
         # signature relevée AVANT la lecture : un remplacement pendant la construction relance la suivante

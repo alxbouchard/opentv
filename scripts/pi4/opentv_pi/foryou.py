@@ -117,8 +117,14 @@ class ForYou:
 
     def tv_session(self):
         """Sélection figée pour l'écran TV (loopback) : rangées, affiches https, marques d'état."""
-        s = self.tv.session(self.items())
+        from . import cinema
+        items, generated, host = self.bridge_mod.load_catalogue_meta(self.catalogue_file, self.detail_re)
+        s = self.tv.session(items)
         s["data"]["marks"] = dict(s["nav"].marks)
+        try:
+            cinema.enhance(self, s, items, generated, host)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            pass  # les métadonnées facultatives ne privent jamais la TV du catalogue
         return s
 
     def tv_item(self, session, uid):

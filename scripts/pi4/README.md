@@ -1822,6 +1822,27 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.8.0 — Cinéma.** Sur la TV, ← → change d’ambiance, ↓ montre jusqu’à trois choix dans cette
+ambiance, ↓ encore mène aux applications si elles sont activées. OK ouvre la fiche habituelle :
+**Regarder** y reste premier quand la lecture est disponible. Ni démarrage automatique ni action de compte.
+La durée TMDb donne une fin indicative si le film démarre maintenant (heure locale, sans pauses) ;
+sans durée, aucune estimation. Le mode « Avant 22 h » exclut une fin à 22 h exactement. Les choix
+reprennent le classement et les exclusions de Pour toi, sans nouvel historique. Les ajouts concernent
+la première observation par le moteur (hors catalogue initial) : aujourd’hui et les six jours précédents,
+pas l’année de sortie. « De retour » exige une observation antérieure à un instantané précédent
+qui ne contenait pas ce titre. Les pépites sont bien notées mais à faible volume de votes.
+
+Activation opérateur : exclusivement dans le répertoire privé du catalogue, créer **sans écraser**
+`cinema-meta.v1.json` avec `{"v":1,"items":{}}`, propriétaire du service, mode 0600, puis lancer
+`sudo /opt/opentv/bin/opentv-pi catalogue ratings`. Après une passe de notes complète (hors reprise),
+le client TMDb existant complète les correspondances certaines en français canadien (201 fiches maximum
+par passage, cache 30 jours, mêmes quotas et échéance). Seuls les panoramas TMDb validés sont chargés,
+sans référent. Les données restent séparées du catalogue, non exposées aux agents. L’absence de cache
+ou son retrait rétablit la vue classique au prochain relevé hors fiche/lecture. Une erreur d’image
+laisse le fond OpenTV. Tests navigateur locaux : `OPENTV_TEST_CINEMA=1 python3 -m unittest tests.test_cinema_browser`
+avec Playwright Python et Chromium, images simulées sans accès externe. Après changement des fichiers
+suivis du lecteur, l’opt-in permanent nécessite la décision du propriétaire, jamais une promotion terrain.
+
 **0.7.38 — Catalogue de films.** Extraction des cartes à deux liens, pagination bornée et compteurs
 sur le statut de rafraîchissement. Validation atomique, lecteur, réglages et accès inchangés.
 

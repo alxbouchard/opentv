@@ -172,6 +172,8 @@ class Config:
         self.qrcode_js = e["OPENTV_QRCODE_JS"] or os.path.join(self.share_dir, "qrcode.js")
         self.engine_dir = e["OPENTV_FORYOU_ENGINE_DIR"]
         self.catalogue_file = e["OPENTV_CATALOGUE_FILE"] or os.path.join(self.state_dir, "catalogue.json")
+        if os.path.basename(self.catalogue_file) == "cinema-meta.v1.json":
+            raise ValueError("config: OPENTV_CATALOGUE_FILE réservé")
         if not SOURCE_RE.fullmatch(e["OPENTV_FORYOU_SOURCE_ID"]):
             raise ValueError("config: OPENTV_FORYOU_SOURCE_ID invalide")
         self.source_id = e["OPENTV_FORYOU_SOURCE_ID"]

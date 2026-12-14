@@ -185,6 +185,10 @@
     var d = new Date(), hi = greetingFor(d.getHours());
     $("clock").textContent = two(d.getHours()) + ":" + two(d.getMinutes());
     $("date").textContent = DAYS[d.getDay()] + " " + d.getDate() + " " + MONTHS[d.getMonth()];
+    if (CIN && fy && fy.cinema) {
+      CIN.time(d);
+      if (CIN.expired() && !fyBusy()) { renderRows(); }
+    }
     if (kickerRest !== null && hi !== kickerHi) {   // changement de tranche (12 h, 18 h, minuit) : texte seul
       kickerHi = hi;
       $("hkicker").textContent = hi + " · " + kickerRest;
@@ -228,6 +232,7 @@
   // appliquée dès la fermeture/le retour ; le focus est alors réancré par identifiant stable du film (jamais par
   // rangée/colonne), avec repli sur la même rangée si le film a disparu.
   var FY_REFRESH_MS = 60000;
+  var CIN = window.OpenTVCinema || null;
   var ROWS = [], grid = [], heroId = null, fySig = null, fyPending = null;
   function loadForYou(force) {
     if (!force && fy && Date.now() - fyAt < FY_REFRESH_MS) { return; }
@@ -242,7 +247,11 @@
     if (fyBusy()) { fyPending = { d: d, sig: sig }; return; }               // fiche ou lecture : plus tard
     applyForYou(d, sig);
   }
-  function applyForYou(d, sig) { fyPending = null; fy = d; fySig = sig; renderRows(); }
+  function applyForYou(d, sig) {
+    var premiere = !!(CIN && d && d.cinema && fy && !fy.cinema && !lastHumanAt && !actSeq);
+    fyPending = null; fy = d; fySig = sig; renderRows();
+    if (premiere) { goStart(); }
+  }
   function flushForYou() {   // -> true si une sélection en attente vient d'être appliquée (fiche/lecture fermée)
     if (!fyPending || fyBusy()) { return false; }
     var p = fyPending;
@@ -311,8 +320,7 @@
   }
   function isApp(it) { return !!(it && it.kind === "app"); }
   // rangée « Applications » : seulement à côté de vrais titres (l'accueil vide garde son état écrit, Réglages au
-  // focus), hors de l'ordre Canvas des rangées (réordonnées entre elles en dessous), toujours en PREMIER : visible
-  // en entier sur l'écran 1080p dès l'accueil (en dernier, elle tombait sous l'écran) ; les films sont à un ↓
+  // focus). En tête dans la vue classique ; après les deux rangées de choix dans Cinéma.
   function appsRow(films) {
     var items = [];
     ((state && state.apps) || []).forEach(function (a) {
@@ -326,7 +334,7 @@
     out = orderRows(out);
     var apps = appsRow(out);
     if (apps) { out.unshift(apps); }
-    return out;
+    return CIN && fy && fy.cinema ? CIN.compose(fy.cinema, out) : out;
   }
   function renderEmpty(box) {
     var d = el("div", "empty"), ul = el("ul");
@@ -348,11 +356,14 @@
   // ajoutés ou retirés) ; rangée identifiée par son id (« tonight », « top »…), sinon par sa position
   function rowKey(r, i) { return r && r.id ? "r:" + r.id : "i:" + i; }
   function anchor() {
-    var a = { id: null, key: null, row: focus.row, col: col(), cols: {}, colIdx: {} };
+    var a = { id: null, key: null, row: focus.row, col: col(), cols: {}, colIdx: {}, mood: null };
     ROWS.forEach(function (r, ri) {
       var c = focus.cols[ri] || 0, k = rowKey(r, ri);
       a.colIdx[k] = c;
-      if (r.items[c]) { a.cols[k] = r.items[c].id; }
+      if (r.items[c]) {
+        a.cols[k] = r.items[c].id;
+        if (r.id === "cinema") { a.mood = r.items[c].mood; }
+      }
       if (ri === focus.row) { a.key = k; a.id = r.items[c] ? r.items[c].id : null; }
     });
     return a;
@@ -369,14 +380,19 @@
     return hit;
   }
   function reanchor(a) {
-    var cols = [];
+    var cols = [], moodCol = -1;
     ROWS.forEach(function (r, ri) {
       var k = rowKey(r, ri), want = a.cols[k], c = -1;
       if (want) { r.items.forEach(function (it, ci) { if (c < 0 && it.id === want) { c = ci; } }); }
+      if (a.mood && r.id === "cinema") {
+        r.items.forEach(function (it, ci) { if (it.mood === a.mood) { moodCol = ci; } });
+        if (moodCol >= 0) { c = moodCol; }
+      }
       cols[ri] = c >= 0 ? c : Math.min(a.colIdx[k] || 0, r.items.length - 1);
     });
     focus.cols = cols;
     if (!ROWS.length) { return; }
+    if (a.key === "r:cinema" && moodCol >= 0) { focus.row = 0; return; }
     var hit = findItem(a.id, a.key);
     if (hit) { focus.row = hit.row; focus.cols[hit.row] = hit.col; return; }
     // film retiré : même rangée (par id) à la même colonne bornée, sinon la position la plus proche
@@ -393,6 +409,7 @@
     if (!ROWS.length) { renderEmpty(box); }
     ROWS.forEach(function (r) {
       var few = r.items.length <= 2, row = el("div", "row"), lane = el("div", "lane"), strip = el("div", "strip"), cards = [];
+      if (r.wide) { row.setAttribute("data-wide", "1"); }
       row.appendChild(el("h2", null, r.title));
       r.items.forEach(function (it) {
         var card = el("div", "card"), info = el("div", "info"), marks = badges(((fy && fy.marks) || {})[it.id]);
@@ -402,8 +419,9 @@
           marks.forEach(function (b) { mk.appendChild(el("span", null, b)); });
           card.appendChild(mk);
         }
-        info.appendChild(el("div", "t", it.title));
-        if (isApp(it)) { info.appendChild(el("div", "y", "Application")); }
+        info.appendChild(el("div", "t", it.label || it.title));
+        if (it.label) { info.appendChild(el("div", "y", it.title)); }
+        else if (isApp(it)) { info.appendChild(el("div", "y", "Application")); }
         else if (meta(it, true)) { info.appendChild(el("div", "y", meta(it, true))); }
         if (it.reasons && it.reasons[0] && it.reasons[0].text) { info.appendChild(el("div", "r", it.reasons[0].text)); }
         card.appendChild(info);
@@ -435,22 +453,28 @@
     $("app").className = (top ? "zone-top" : "") + (panel || cvSheet ? " has-panel" : "") +
       (cvSheet || (panel && panel.kind !== "item") ? " has-sheet" : "");
     $("main").className = "main" + (panel ? " dim" : "");
+    hero();   // géométrie de la scène avant de mesurer les cartes
     grid.forEach(function (g, ri) {
       var cur = ri === focus.row, c = focus.cols[ri] || 0, fc = g.cards[c] || g.cards[0];
       g.row.className = "row" + (g.few ? " few" : "") + (cur ? " current" : "");
       g.cards.forEach(function (card, ci) {
         card.className = "card" + (ring && !top && cur && ci === c ? " focused" : "");
-        if (Math.abs(ri - focus.row) <= 1 && ci <= c + 8) { poster(card, ROWS[ri].items[ci]); }   // affiches proches seulement
+        if (Math.abs(ri - focus.row) <= 1 && ci <= c + 8) {
+          var it = ROWS[ri].items[ci];
+          if (ROWS[ri].wide) {
+            if (ci >= c - 2 && ci <= c + 2) { poster(card, { poster: CIN.art(it) || it.poster }); }
+          } else { poster(card, it); }
+        }
       });
       // défilement horizontal par transform (pas de scrollIntoView) : la carte au focus garde une marge à droite
       var last = g.cards[g.cards.length - 1], lw = g.strip.parentNode.clientWidth - 76, x = 0;
       var need = fc.offsetLeft + fc.offsetWidth + 120 - lw, max = Math.max(0, last.offsetLeft + last.offsetWidth - lw);
-      if (need > 0) { x = Math.min(need, max); }
+      if (ROWS[ri].wide) { x = g.cards[Math.max(0, c - 2)].offsetLeft; }
+      else if (need > 0) { x = Math.min(need, max); }
       g.strip.style.transform = x ? "translateX(" + (-x) + "px)" : "";
     });
     var g0 = grid[focus.row];
     $("rowsin").style.transform = g0 && g0.row.offsetTop ? "translateY(" + (-g0.row.offsetTop) + "px)" : "";
-    hero();
     help();
     cvPaint();
   }
@@ -486,11 +510,17 @@
   }
   function hero() {
     var r = ROWS[focus.row] || null, it = r ? r.items[col()] : null, key = it ? "i:" + it.id : (fy ? "empty" : "wait");
+    if (CIN && fy && fy.cinema && it) { key += ":" + r.id + ":" + (it.mood || ""); }
     if (key === heroId) { return; }
     heroId = key;
     if (CV) { CV.focus(it ? hue(it.id || it.title) : -1); }   // halo du héros : teinte du visuel dessiné au focus
     var chips = $("hchips");
     chips.textContent = "";
+    if (CIN) {
+      var film = fy && fy.cinema && it && !isApp(it) ? it : null;
+      CIN.show(film, r, canWatch(), ROWS[2] && ROWS[2].kind === "apps");
+      if (film) { kickerRest = null; return; }
+    }
     if (isApp(it) && it.app === "xtrial") {   // essai : démo fictive, distincte de la tuile X réelle
       setKicker(r.title);
       $("htitle").textContent = it.title;
@@ -612,6 +642,11 @@
   }
   function restoreCard(p) {   // même film (identifiant stable), fiche rouverte sur « Regarder »
     var hit = findItem(p.it.id, p.key);
+    if (p.key === "r:cinema" && ROWS[0] && ROWS[0].id === "cinema") {
+      ROWS[0].items.forEach(function (it, ci) {
+        if (it.mood === p.it.mood && it.id === p.it.id) { hit = { row: 0, col: ci }; }
+      });
+    }
     focus.zone = ROWS.length ? "rows" : "top";
     if (!hit) {   // film absent des rangées affichées : position d'origine bornée
       if (ROWS.length) { focus.row = Math.min(p.row, ROWS.length - 1); focus.cols[focus.row] = p.col; }
@@ -1579,6 +1614,11 @@
   }
   function cvPaint() {   // après chaque changement d'état visible : occupation déclarée, animation figée ou non
     noteBusy();
+    if (CIN && fy && fy.cinema) {
+      var reasons = cvPauses();
+      if (reasons.length) { $("app").setAttribute("data-hold", reasons[0]); }
+      else { $("app").removeAttribute("data-hold"); }
+    }
     if (CV && cvOn()) { CV.pause(cvPauses()); }
   }
   // ---- feuille de confirmation du propriétaire (aperçu proposé par un assistant)
@@ -1839,7 +1879,10 @@
     if (a === "up") {   // rangée N > 0 : rangée N-1 (sa colonne mémorisée) ; rangée 0 seulement : Réglages
       if (focus.row > 0) { focus.row -= 1; } else { focus.zone = "top"; focus.auto = false; }
     }
-    else if (a === "down") { focus.row = Math.min(ROWS.length - 1, focus.row + 1); }
+    else if (a === "down") {
+      if (CIN && CIN.choose(current())) { renderRows(); focus.cols[1] = 0; }
+      focus.row = Math.min(ROWS.length - 1, focus.row + 1);
+    }
     else if (a === "right") { focus.cols[focus.row] = Math.min(ROWS[focus.row].items.length - 1, col() + 1); }
     else if (a === "left") { focus.cols[focus.row] = Math.max(0, col() - 1); }
     else if (a === "ok") {
@@ -1887,7 +1930,7 @@
   // fresh = false (état lu avant l'adoption d'une réponse de route, ou dépassé par un état plus récent) : tout l'état
   // est rendu SAUF sa vue Canvas, qui reste celle déjà adoptée (jamais d'ancienne ambiance ni de feuille rouverte)
   function render(s, gen, fresh) {
-    var wasSetup = !!(state && state.setup.active);
+    var wasSetup = !!(state && state.setup.active), wasAvailable = canWatch();
     if (!fresh && state) { s.canvas = state.canvas; }
     state = s;
     if (wasSetup && !s.setup.active) {   // succès confirmé sur la TV, sans terminal ni jargon
@@ -1911,6 +1954,9 @@
     $("hero").className = "hero" + (showMsg ? " msg" : "");
     $("setup").hidden = !s.setup.active;
     $("home").hidden = s.setup.active;
+    if (CIN && fy && fy.cinema && !s.setup.active && (wasSetup || wasAvailable !== canWatch())) {
+      heroId = null; hero();
+    }
     $("help").hidden = s.setup.active;
     $("gear").hidden = s.setup.active;
     $("glabel").hidden = s.setup.active;
