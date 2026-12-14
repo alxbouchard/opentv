@@ -1827,7 +1827,8 @@ ambiance, ↓ encore mène aux applications si elles sont activées. OK ouvre la
 **Regarder** y reste premier quand la lecture est disponible. Ni démarrage automatique ni action de compte.
 La durée TMDb donne une fin indicative si le film démarre maintenant (heure locale, sans pauses) ;
 sans durée, aucune estimation. Le mode « Avant 22 h » exclut une fin à 22 h exactement. Les choix
-reprennent le classement et les exclusions de Pour toi, sans nouvel historique. Les ajouts concernent
+reprennent les trois premiers films admissibles de Pour toi, sans nouvel historique. Sans poids de
+goût appris, la tête du trio peut varier pour diversifier les visuels. Les ajouts concernent
 la première observation par le moteur (hors catalogue initial) : aujourd’hui et les six jours précédents,
 pas l’année de sortie. « De retour » exige une observation antérieure à un instantané précédent
 qui ne contenait pas ce titre. Les pépites sont bien notées mais à faible volume de votes.

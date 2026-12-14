@@ -36,6 +36,16 @@ class Cinema(unittest.TestCase):
         self.assertNotIn('tmdb_id', json.dumps(d))
         self.assertNotIn('profile', d)
 
+    def test_art_does_not_outrank_taste_or_replace_the_canonical_three(self):
+        self.items[0]['genre'] = 'Thriller, Histoire'
+        self.cache['1']['backdrop'] = None
+        profile = {'films/80': {'opinion': 'like', 'genre': 'Histoire'}}
+        ranked = self.e.recommend(self.items, 'films', profile, {}, self.now)['ranked']
+        view = self.build(profile=profile)
+        choices = next(g['ids'] for g in view['groups'] if g['id'] == 'suspense')
+        self.assertEqual(choices[0], 'films/1')
+        self.assertEqual(set(choices), {it['id'] for it in ranked[:3]})
+
     def test_private_image_unknown_duration_and_22_strict(self):
         self.cache['12'].update(minutes=True, backdrop='https://image.tmdb.org/t/p/w1280/a.jpg?bad')
         self.cache['11']['minutes'] = 120

@@ -59,7 +59,7 @@ def _enrich(e, film, item, cache):
 
 
 def build(e, items, source, profile, novelty, now, cache, returned, visible=()):
-    """Patrons de goût, exclusions et ordre sont exclusivement ceux de Pour toi."""
+    """Goûts, exclusions et composition des trios sont ceux de Pour toi."""
     rec = e.recommend(items, source, profile, novelty, now)
     row = dict(id='cinema', title='', items=rec['ranked'])
     cards = e.ui_data(dict(rows=[row], cold_start=False, note=''), items, source)['rows'][0]['items']
@@ -97,9 +97,11 @@ def build(e, items, source, profile, novelty, now, cache, returned, visible=()):
     def group(key, title, seq):
         if not seq:
             return
-        # Priorité à un visuel parmi les six premiers choix ; pas de doublon de tête.
-        candidates = [u for u in seq[:6] if films[u]['backdrop']] + seq
-        first = next((u for u in candidates if u not in leads), seq[0])
+        # Jamais de quatrième film promu pour son image. En présence de poids de goût,
+        # même l’ordre du trio est celui du moteur ; sinon, on peut varier la tête.
+        seq = seq[:3]
+        candidates = [u for u in seq if films[u]['backdrop']] + seq
+        first = seq[0] if rec['profile']['genres'] else next((u for u in candidates if u not in leads), seq[0])
         leads.add(first)
         groups.append(dict(id=key, title=title, ids=[first] + [u for u in seq if u != first][:2]))
 
