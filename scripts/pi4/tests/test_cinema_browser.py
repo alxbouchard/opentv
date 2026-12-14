@@ -28,6 +28,11 @@ def fixture(tc, remote=True):
         items.append(dict(detail_path='b/fakrov/'+uid, site_id=uid, title=title if not i % 3 else 'Un autre choix '+uid,
                           year=2025, genre=genre, tmdb_match_status='matched', tmdb_id=int(uid),
                           tmdb_votes=1500-i, tmdb_rating=8.5-i/10))
+        if i in (0, 3):  # même classement, sources indépendantes : deux, IMDb seule, TMDb seule, aucune
+            items[-1].update(imdb_rating=8.9, imdb_votes=14000)
+        if i in (3, 8):
+            items[-1].pop('tmdb_rating')
+            items[-1].pop('tmdb_votes')
         desc = ['Le lac est gelé depuis trois mois. Cette nuit, quelqu’un a frappé sous la glace.',
                 'À cette profondeur, aucun son ne passe. Pourtant, elle entend son prénom.',
                 'Elle devait livrer la voiture à son ex. Elle a pris la route des vacances.'][k]
@@ -105,6 +110,18 @@ class CinemaBrowser(unittest.TestCase):
                 pg.wait_for_selector('#cinemaArt img.live')
                 pg.wait_for_timeout(510)
                 self.assertEqual(pg.inner_text('#htitle'), title)
+                expected = (['IMDb 8,9/10', 'TMDb 8,5/10'], ['IMDb 8,9/10'], ['TMDb 7,9/10'])[n]
+                ratings = pg.locator('#hero .score')
+                self.assertEqual(ratings.all_inner_texts(), expected)
+                self.assertTrue(ratings.evaluate_all("""els => els.every(el => {
+                    const r = el.getBoundingClientRect(), h = document.querySelector('.htext').getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && r.top >= h.top && r.bottom <= h.bottom &&
+                           r.right <= h.right && r.left >= h.left && el.scrollWidth <= el.clientWidth + 1;
+                })"""))
+                key('Enter')
+                self.assertEqual(pg.locator('#panel .score').all_inner_texts(), expected)
+                self.assertTrue(pg.locator('#panel .score').first.is_visible())
+                key('Escape')
                 self.assertIn(('21 h 47', '21 h 56', '21 h 41')[n], pg.inner_text('#hmeta'))
                 self.assertTrue(pg.locator('#cinemaArt img.live').get_attribute('src').endswith(str(n)+'.jpg'))
                 self.assertEqual(pg.locator('.card.focused').count(), 1)
@@ -118,6 +135,13 @@ class CinemaBrowser(unittest.TestCase):
             self.assertEqual(pg.locator('.row.current .card').count(), 3)
             self.assertEqual(pg.inner_text('#htitle'), 'En roue libre')
             key('ArrowRight')
+            self.assertEqual(pg.locator('#hero .score').all_inner_texts(), ['TMDb 7,8/10'])
+            key('ArrowRight')
+            self.assertEqual(pg.locator('#hero .score').count(), 0)
+            key('Enter')
+            self.assertEqual(pg.locator('#panel .score').count(), 0)
+            key('Escape')
+            key('ArrowLeft')
             chosen = pg.inner_text('#htitle')
             key('Enter')
             self.assertTrue(pg.locator('#panel').is_visible())
@@ -127,6 +151,7 @@ class CinemaBrowser(unittest.TestCase):
             self.assertEqual(pg.inner_text('#htitle'), chosen)
             key('ArrowDown')
             self.assertEqual(pg.inner_text('#htitle'), 'X')
+            self.assertEqual(pg.locator('#hero .score').count(), 0)
             self.assertEqual(pg.locator('.row.current .card').count(), 3)
             self.assertFalse(pg.locator('#app').get_attribute('data-cinema'))
             key('ArrowUp')
@@ -138,6 +163,7 @@ class CinemaBrowser(unittest.TestCase):
             pg.clock.set_fixed_time('2026-05-04T21:59:00')
             pg.evaluate('window.OpenTVCinema.time(new Date())')
             self.assertIn('23 h 32', pg.inner_text('#hmeta'))
+            self.assertEqual(pg.locator('#hero .score').all_inner_texts(), ['TMDb 7,9/10'])
             self.assertTrue(pg.evaluate('!!window.OpenTVCinema.expired()'))
             self.assertFalse(pg.evaluate('window.OpenTVCinema.art({backdrop:"https://example.invalid/t.jpg"})'))
             self.assertFalse(errors)

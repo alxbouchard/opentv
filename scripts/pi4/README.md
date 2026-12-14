@@ -1822,6 +1822,8 @@ re-coupe. **←** revient au post sans partager, **↑ ↓** changent de post.
 - **Limites** : libellé et nature du bouton son du vrai X **non mesurés** (compte privé, jamais inspecté) : un autre
   libellé mène au repli `muted`, qui peut désynchroniser l'icône de X. Sortie audio HDMI de la Pi non couverte.
 
+**0.8.1 — Notes.** L’accueil Cinéma et la fiche du film affichent les notes disponibles sur 10, IMDb puis TMDb, séparément. Une note absente n’est remplacée ni par un zéro ni par celle de l’autre source.
+
 **0.8.0 — Cinéma.** Sur la TV, ← → change d’ambiance, ↓ montre jusqu’à trois choix dans cette
 ambiance, ↓ encore mène aux applications si elles sont activées. OK ouvre la fiche habituelle :
 **Regarder** y reste premier quand la lecture est disponible. Ni démarrage automatique ni action de compte.

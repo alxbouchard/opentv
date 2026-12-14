@@ -22,6 +22,12 @@
   text-transform: uppercase; margin-bottom: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #app[data-cinema] .kicker::before { content: ""; display: inline-block; width: 46px; height: 2px;
   background: currentColor; margin: 0 14px 7px 0; }
+#app[data-cinema] #hkicker, .panel:not(.sheet) #pkicker { display: flex; align-items: center; }
+#app[data-cinema] #hkicker::before { flex: none; margin-bottom: 0; }
+.kicker .scoreLabel { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kicker .score { flex: none; font-size: 24px; line-height: 1.15; padding: 3px 14px; white-space: nowrap;
+  letter-spacing: normal; text-transform: none; }
+.kicker .score:not(:first-child) { margin-left: 16px; }
 #app[data-cinema] .htitle { font: normal 100px/1.06 Georgia, "Liberation Serif", serif; letter-spacing: -2px;
   margin: 0 0 16px; overflow-wrap: anywhere; text-shadow: 0 2px 14px #0006; }
 #app[data-cinema="rire"] .htitle, #app[data-cinema="duo"] .htitle { font-style: italic; padding: 0 8px 0 3px; }

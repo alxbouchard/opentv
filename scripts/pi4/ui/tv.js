@@ -314,9 +314,21 @@
     var out = [];
     [["imdb", "IMDb"], ["tmdb", "TMDb"]].forEach(function (p) {
       var v = it[p[0]] && it[p[0]].rating;
-      if (typeof v === "number" && isFinite(v) && v > 0) { out.push(p[1] + " " + String(Math.round(v * 10) / 10).replace(".", ",")); }
+      if (typeof v === "number" && v > 0 && v <= 10) {
+        out.push(p[1] + " " + (Math.round(v * 10) / 10).toFixed(1).replace(".", ",") + "/10");
+      }
     });
     return out;
+  }
+  function addScores(box, it) {
+    var notes = scores(it);
+    if (!notes.length) { return; }
+    if (box.textContent) {   // garder les notes visibles même si le nom de la rangée est long
+      var label = el("span", "scoreLabel", box.textContent);
+      box.textContent = "";
+      box.appendChild(label);
+    }
+    notes.forEach(function (c) { box.appendChild(el("span", "chip score", c)); });
   }
   function isApp(it) { return !!(it && it.kind === "app"); }
   // rangée « Applications » : seulement à côté de vrais titres (l'accueil vide garde son état écrit, Réglages au
@@ -519,7 +531,7 @@
     if (CIN) {
       var film = fy && fy.cinema && it && !isApp(it) ? it : null;
       CIN.show(film, r, canWatch(), ROWS[2] && ROWS[2].kind === "apps");
-      if (film) { kickerRest = null; return; }
+      if (film) { kickerRest = null; addScores($("hkicker"), film); return; }
     }
     if (isApp(it) && it.app === "xtrial") {   // essai : démo fictive, distincte de la tuile X réelle
       setKicker(r.title);
@@ -552,7 +564,7 @@
       $("htitle").textContent = it.title;
       $("htitle").className = "htitle" + (String(it.title || "").length > 24 ? " long" : "");
       $("hmeta").textContent = meta(it, false);
-      scores(it).forEach(function (c) { chips.appendChild(el("span", "chip score", c)); });
+      addScores(chips, it);
       var why = (it.reasons || []).filter(function (x) { return x && x.code !== "quality" && x.text; })[0];
       if (why) { chips.appendChild(el("span", "chip why", why.text)); }
       else if (!scores(it).length && it.reasons && it.reasons[0]) { chips.appendChild(el("span", "chip", it.reasons[0].text)); }
@@ -633,6 +645,7 @@
       var on = m[TOGGLE[a][0]] === TOGGLE[a][1];
       return button((on ? "✓ " : "") + LABELS[a], on ? "on" : "");
     }), 0, { it: it, actions: actions, prop: prop || null });
+    addScores($("pkicker"), it);
   }
   // ---- « Regarder » : écran OpenTV pendant la préparation cachée ; retour sur la même carte, fiche rouverte
   function showPlayOverlay(title, msg) {
