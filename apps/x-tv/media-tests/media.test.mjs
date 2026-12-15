@@ -637,3 +637,15 @@ test("source : aucune écriture de volume, autoplay, permission ni réglage glob
   assert.match(startFn, /v\.play\(\)/, "play() seulement dans start()");
   assert.match(code, /const playOnSelect = opts\.playOnSelect === true;/, "mode opt-in strict");
 });
+test("changer le focus de la carte au détail ne masque pas la fenêtre", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  media.register("a", a);
+  media.select("a");
+  await tick();
+  env.win._fire({ type: "blur", target: a });
+  env.win._fire({ type: "focus", target: {} });
+  env.flush(200);
+  assert.deepEqual([a.paused, a.muted], [false, false]);
+  assert.deepEqual(plays(env), ["A:play"]);
+});

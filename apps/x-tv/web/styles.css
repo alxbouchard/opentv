@@ -40,7 +40,7 @@ html, body {
   flex: none; max-width: 360px; padding: 8px 18px; border: 1px solid var(--line);
   border-radius: 10px; font-size: 23px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.otx-badge[data-badge="demo"] { color: var(--warn); border-color: #65563e; }
+.otx-badge[data-badge="demo"] { max-width: 700px; color: var(--warn); border-color: #65563e; }
 .otx-count { flex: none; margin-left: 28px; color: var(--muted); font-size: 24px; font-variant-numeric: tabular-nums; }
 .otx-refresh {
   margin-left: auto; max-width: 480px; padding: 12px 22px;
@@ -50,12 +50,12 @@ html, body {
 .otx-head-menu { margin-left: 20px; max-width: 380px; }
 
 /* 872px feed at 1080p: 24px + 824px article + 24px. No next-card peek.
-   Only the lane moves. No opacity animation, blur, or card scaling on Pi. */
+   The selected author eases into place. No opacity animation, blur, or card scaling on Pi. */
 .otx-feed { position: absolute; top: 112px; right: 0; bottom: 96px; left: 0; overflow: hidden; }
 .otx-lane {
   width: calc(100% - 144px); margin: 0 auto; padding: 24px 0 100vh;
-  -webkit-transition: -webkit-transform 140ms ease-out;
-  transition: transform 140ms ease-out;
+  /* Snap the viewport synchronously; the new player must already be visible
+     when select() runs inside the trusted arrow event. */
 }
 .otx-post {
   position: relative; height: calc(100vh - 256px); min-height: 0;
@@ -133,12 +133,12 @@ html, body {
 .otx-actions { position: absolute; left: 40px; right: 40px; bottom: 76px; margin: 0; }
 .otx-actions > .otx-btn, .otx-detail-ctrls > .otx-btn { flex: 1 1 0; }
 .otx-icon { flex: none; margin-right: 12px; min-width: 32px; font-size: 32px; text-align: center; }
-.otx-btn[data-state="on"] .otx-icon { color: var(--heart); }
+.otx-btn[data-kind="like"][data-state="on"] .otx-icon { color: var(--heart); }
 .otx-btn[data-kind="bookmark"][data-state="on"] .otx-icon { color: var(--accent); }
 .otx-btn[data-state="unknown"] { color: var(--muted); border: 3px dashed #8296a9; }
 .otx-btn[data-state="pending"] { color: var(--warn); background: #343028; }
 .otx-btn[data-state="error"], .otx-btn[data-state="refused"] { color: var(--bad); }
-.otx-btn[data-state="disabled"] { color: #a0a9b5; background: #1b222c; text-decoration: line-through; }
+.otx-btn[data-state="disabled"] { color: #a0a9b5; background: #1b222c; }
 .otx-btn[data-state="disabled"] .otx-icon { text-decoration: none; }
 .is-focus { border-color: var(--focus) !important; border-style: solid !important; background: #31485c; box-shadow: 0 0 0 3px #0b1016; }
 .otx-note { min-height: 36px; margin: 16px 0 0; font-size: 24px; line-height: 1.2; color: var(--warn); overflow-wrap: anywhere; }
@@ -188,6 +188,11 @@ html, body {
   background: #101923; border-top: 1px solid var(--line); color: var(--muted);
   font-size: 25px; line-height: 1.35; overflow-wrap: anywhere;
 }
+.otx-handoff { gap: 30px; }
+.otx-handoff .otx-menu-q { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.otx-scan { font-size: 32px; margin: 0; }
+@keyframes otx-arrive { from { transform: translateY(8px); opacity: .76; } to { transform: none; opacity: 1; } }
+.otx-post.is-selected > .otx-author { animation: otx-arrive .12s ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  .otx-lane { -webkit-transition: none; transition: none; }
+  .otx-post.is-selected > .otx-author { animation: none; }
 }

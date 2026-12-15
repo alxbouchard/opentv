@@ -25,16 +25,16 @@ export function createGatewayData({ fetch: f = globalThis.fetch.bind(globalThis)
           method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
           headers: { Accept: 'application/json' }, signal: t.signal,
         });
+        if (r.status === 401 || r.status === 403) throw new FeedError('auth', r.status);
+        if (!r.ok) throw new FeedError('http', r.status);
+        const body = await r.json();
+        if (!body || typeof body !== 'object' || !Array.isArray(body.posts)) throw new FeedError('format');
+        return { posts: body.posts, capabilities: Object.hasOwn(body, 'capabilities') ? body.capabilities : undefined };
       } catch (e) {
-        throw new FeedError(e && e.name === 'AbortError' ? 'timeout' : 'network');
+        if (e instanceof FeedError) throw e;
+        if (t.signal.aborted || e?.name === 'AbortError') throw new FeedError('timeout');
+        throw new FeedError(r ? 'format' : 'network');
       } finally { t.done(); }
-      if (r.status === 401 || r.status === 403) throw new FeedError('auth', r.status);
-      if (!r.ok) throw new FeedError('http', r.status);
-      let body;
-      try { body = await r.json(); } catch { throw new FeedError('format'); }
-      if (!body || typeof body !== 'object' || !Array.isArray(body.posts)) throw new FeedError('format');
-      // `capabilities` is optional; it is never trusted beyond `=== true` (model.mjs).
-      return { posts: body.posts, capabilities: Object.hasOwn(body, 'capabilities') ? body.capabilities : undefined };
     },
     async setAction(postId, kind, desired) {
       // Malformed requests never leave the TV.
@@ -49,11 +49,12 @@ export function createGatewayData({ fetch: f = globalThis.fetch.bind(globalThis)
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ postId, kind, desired }), signal: t.signal,
         });
+        if (!r.ok) return { status: 'unknown' };
+        const reply = sanitizeReply(await r.json());
+        return reply.status === 'confirmed' && reply.value !== desired ? { status: 'unknown' } : reply;
       } catch {
-        return { status: 'unknown' }; // may or may not have reached the server
+        return { status: 'unknown' }; // Never retry an uncertain write.
       } finally { t.done(); }
-      if (!r.ok) return { status: 'unknown' };
-      try { return sanitizeReply(await r.json()); } catch { return { status: 'unknown' }; }
     },
   });
 }

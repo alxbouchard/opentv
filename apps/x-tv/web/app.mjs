@@ -26,7 +26,7 @@ function el(tag, cls, text) {
 
 const HELP = {
   refresh: 'OK Actualiser le fil · ↓ Publications · Retour Quitter',
-  detail: '← → Choisir · Retour Revenir au fil',
+  detail: '↑ ↓ Lire · ← → Choisir · Retour Revenir au fil',
   exit: '← → Choisir · OK Valider · Retour Rester',
   menu: '← → Choisir · OK Valider · Retour Revenir au fil',
   status: 'OK Réessayer · Retour Quitter',
@@ -35,7 +35,7 @@ const HELP = {
 const CTRL_NAMES = { media: 'Vidéo', sound: 'Son', like: 'J’aime', bookmark: 'Signet' };
 const VIDEO_EVENTS = ['play', 'playing', 'pause', 'ended', 'error', 'loadedmetadata', 'volumechange', 'emptied'];
 
-export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = [], origin = location.origin, menu = null }) {
+export function createApp({ root, data, mode, onExit = () => {}, drawLikeQR = null, allowPhotos = false, mediaOrigins = [], origin = location.origin, menu = null }) {
   if (!data || typeof data.feed !== 'function' || typeof data.setAction !== 'function') throw new TypeError('data source');
   if (menu !== null && (!menu || typeof menu.onChoose !== 'function' || !Array.isArray(menu.choices) || menu.choices.length < 2)) throw new TypeError('menu');
   const menuSize = menu ? menu.choices.length : 0;
@@ -43,6 +43,13 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   if (typeof createMediaController !== 'function') throw new TypeError('media controller');
 
   let posts = [];
+  let ids = [];
+  let painted = null;
+  let placed = null;
+  let center = null;
+  const positions = new Map();
+  const dirty = new Set();
+  const date = new Intl.DateTimeFormat('fr-CA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const byId = new Map();
   const acts = new Map(); // postId -> { like: st, bookmark: st }, st = {value, pending, outcome}
   let caps = capabilitiesOf(undefined, mode);
@@ -59,10 +66,16 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
 
   // ---- media controller (one per app life; a new one after an exit handoff)
   let renderQueued = false;
-  function queueRender() {
+  function queueRender(e) {
+    if (closed) return;
+    const id = e?.currentTarget?.dataset?.postId;
+    if (id) {
+      dirty.add(id);
+      if (id !== nav.postId) return; // neighbour metadata must not force layout during rapid scrolling
+    }
     if (renderQueued) return;
     renderQueued = true;
-    queueMicrotask(() => { renderQueued = false; render(); });
+    queueMicrotask(() => { renderQueued = false; if (!closed) render(); });
   }
   const newController = () => createMediaController({ window, document, onChange: queueRender, playOnSelect: true });
   const media = newController();
@@ -84,7 +97,8 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   headMenu.setAttribute('role', 'button');
   headMenu.tabIndex = -1;
   headMenu.dataset.choice = 'menu';
-  header.append(title, badge, refresh);
+  const count = el('span', 'otx-count');
+  header.append(title, badge, count, refresh);
   if (menu) header.append(headMenu);
   const feedBox = el('main', 'otx-feed');
   const lane = el('div', 'otx-lane');
@@ -135,6 +149,12 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     menuBox.append(q, row);
   }
   menuBox.hidden = true;
+  const handoff = el('section', 'otx-menu otx-handoff');
+  handoff.hidden = true;
+  handoff.tabIndex = -1;
+  handoff.setAttribute('role', 'dialog');
+  handoff.setAttribute('aria-label', 'Aimer sur X avec ton téléphone');
+  app.append(handoff);
   const help = el('footer', 'otx-help');
   app.append(header, feedBox, status, detail, exit, menuBox, help);
   root.append(app);
@@ -167,8 +187,17 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     v.dataset.postId = p.id;
     for (const ev of VIDEO_EVENTS) v.addEventListener(ev, queueRender);
     v.src = p.media.url;
-    const off = media.register(p.id, v, 'own');
-    return { el: v, url: p.media.url, off };
+    const unregister = media.register(p.id, v, 'own');
+    const bar = el('progress', 'otx-progress');
+    bar.value = 0;
+    bar.setAttribute('aria-label', 'Lecture');
+    const tick = () => { if (v.duration > 0) bar.value = v.currentTime / v.duration; };
+    v.addEventListener('timeupdate', tick);
+    return { el: v, url: p.media.url, bar, off() {
+      v.removeEventListener('timeupdate', tick);
+      for (const ev of VIDEO_EVENTS) v.removeEventListener(ev, queueRender);
+      unregister();
+    } };
   }
 
   function dropPlayer(id) {
@@ -201,11 +230,11 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       const got = await data.feed();
       const raw = Array.isArray(got) ? got : got && got.posts;
       capsRaw = Array.isArray(got) ? undefined : got && got.capabilities;
-      list = normalizeFeed(raw, { origin, mediaOrigins });
+      list = normalizeFeed(raw, { origin, mediaOrigins, allowPhotos });
     } catch (e) {
       if (seq !== loadSeq) return;
       // Never substitute other content: the account feed is shown or nothing is.
-      posts = []; byId.clear();
+      posts = []; ids = []; positions.clear(); byId.clear();
       closeDetail();
       buildCards(); // drops every player
       screen = { kind: 'error', message: feedErrorText(e instanceof FeedError ? e : new FeedError('network')) };
@@ -217,7 +246,9 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     caps = capabilitiesOf(capsRaw, mode);
     posts = list;
     byId.clear();
-    for (const p of posts) byId.set(p.id, p);
+    ids = posts.map(p => p.id);
+    positions.clear();
+    posts.forEach((p, i) => { byId.set(p.id, p); positions.set(p.id, i); });
     for (const id of [...acts.keys()]) {
       const a = acts.get(id);
       if (!byId.has(id) && !KINDS.some((k) => a[k].pending)) acts.delete(id);
@@ -231,7 +262,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       }
     }
     const before = nav;
-    nav = syncNav(nav, posts.map((p) => p.id));
+    nav = syncNav(nav, ids);
     if (before.view === 'detail' && nav.view !== 'detail') closeDetail();
     screen = posts.length ? { kind: 'ready', message: '' } : { kind: 'empty', message: 'Aucune publication dans le fil.' };
     buildCards();
@@ -239,8 +270,33 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   }
 
   // ---- actions (identity frozen at the keypress: postId + kind travel with the effect)
+  // Read-only account: a QR for the owner, never a mutation, a browser navigation or a success state.
+  function manualLike(id) {
+    const st = acts.get(id)?.like;
+    return mode === 'compte' && typeof drawLikeQR === 'function' && caps.like === 'off' &&
+      !!id && byId.get(id)?.likeTarget === id && st && !st.pending && st.value !== true && !st.outcome;
+  }
+  function canFocusLike(id) { return caps.like === 'on' || manualLike(id); }
+  function showLike(id) {
+    let qr;
+    try { qr = drawLikeQR(id); } catch { /* no unsafe fallback */ }
+    if (!qr) { actState(id).like.outcome = 'off'; return; }
+    const by = el('p', 'otx-menu-q', 'Aimer sur X · ' + byId.get(id).author);
+    const instructions = el('p', 'otx-scan', 'Scanne et confirme dans X. Aucun « J’aime » envoyé par la télé.');
+    handoff.replaceChildren(by, qr, instructions);
+    nav = Object.freeze({ ...nav, view: 'handoff', back: nav.view });
+  }
+  function dismissLike() {
+    handoff.replaceChildren();
+    nav = Object.freeze({ ...nav, view: nav.back, back: null });
+    render();
+  }
   async function act(postId, kind) {
-    if (!byId.has(postId)) return;
+    const target = document.activeElement;
+    const parent = nav.view === 'detail' ? detail : cards.get(postId);
+    if (!target || !parent?.contains(target) || !target.classList.contains('is-focus') || target.dataset.kind !== kind) return;
+    if (closed || postId !== nav.postId || !byId.has(postId) || screen.kind !== 'ready') return;
+    if (kind === 'like' && manualLike(postId)) { showLike(postId); return; }
     const st = actState(postId)[kind];
     const plan = planAction(st, kind, caps[kind]);
     if (!plan.go) {
@@ -253,6 +309,8 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     render();
     let reply;
     try { reply = await data.setAction(postId, kind, plan.desired); } catch { reply = { status: 'unknown' }; }
+    if (closed) return;
+    dirty.add(postId);
     const r = applyReply(st.value, reply);
     st.value = r.value;
     st.outcome = r.outcome;
@@ -284,7 +342,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     detail.textContent = '';
     const body = el('div', 'otx-detail-body');
     const text = el('div', 'otx-detail-text');
-    text.append(el('div', 'otx-author', p.author), el('p', 'otx-text', p.text));
+    appendText(text, p);
     if (p.quote) text.append(quoteNode(p.quote));
     body.append(text);
     if (p.media) {
@@ -294,6 +352,11 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       else if (rec && rec.el) slot.append(rec.el); // synchronous move: no pause
       else slot.append(el('p', 'otx-media-msg', 'Vidéo illisible sur cette TV.'));
       detailSlot = slot;
+      body.append(slot);
+    }
+    if (p.photo) {
+      const slot = el('div', 'otx-media-slot');
+      slot.append(photoNode(p));
       body.append(slot);
     }
     const row = el('div', 'otx-row otx-detail-ctrls');
@@ -336,44 +399,79 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
 
   // Cards are rebuilt on each load, players are not: an existing element for the same
   // post and URL is re-parented in the same task, so a playing video keeps playing.
-  function buildCards() {
-    const fresh = [];
-    const keep = new Set();
-    cards.clear();
-    for (const p of posts) {
-      const art = el('article', 'otx-post');
-      art.tabIndex = -1;
-      art.dataset.postId = p.id;
-      art.append(el('div', 'otx-author', p.author), el('p', 'otx-text', p.text));
-      if (p.quote) art.append(quoteNode(p.quote));
-      if (p.media) {
-        const box = el('div', 'otx-media-box');
-        if (p.media.refused) {
-          box.classList.add('is-refused');
-          box.append(el('p', 'otx-media-msg', 'Média non pris en charge'));
-        } else {
-          let rec = vids.get(p.id);
-          if (rec && rec.url !== p.media.url) { dropPlayer(p.id); rec = null; }
-          if (!rec) { rec = makePlayer(p); vids.set(p.id, rec); }
-          keep.add(p.id);
-          if (!rec.el) box.append(el('p', 'otx-media-msg', rec.closed ? 'Lecture arrêtée (X quitté)' : 'Vidéo illisible sur cette TV'));
-          else if (!(detailSlot && rec.el.parentNode === detailSlot)) box.append(rec.el);
-          box.append(el('div', 'otx-media-state'));
-        }
-        art.append(box);
-      }
-      const row = el('div', 'otx-row otx-actions');
-      for (const c of postCtrls(hasMedia(p.id))) row.append(ctrlButton(c, 'otx-act'));
-      const note = el('p', 'otx-note');
-      note.setAttribute('aria-live', 'polite');
-      art.append(row, note);
-      fresh.push(art);
-      cards.set(p.id, art);
-    }
-    for (const id of [...vids.keys()]) if (!keep.has(id)) dropPlayer(id);
-    lane.replaceChildren(...fresh);
+  function appendText(node, p) {
+    node.append(el('div', 'otx-author', p.author));
+    if (p.createdAt) node.append(el('div', 'otx-meta', date.format(new Date(p.createdAt))));
+    node.append(el('p', 'otx-text', p.text));
   }
-
+  function photoNode(p) {
+    const img = el('img', 'otx-photo');
+    img.alt = 'Photo de la publication';
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    img.addEventListener('error', () => img.replaceWith(el('p', 'otx-media-msg', 'Photo indisponible')), { once: true });
+    img.src = p.photo;
+    return img;
+  }
+  function makeCard(p) {
+    const art = el('article', 'otx-post');
+    art.tabIndex = -1;
+    art.dataset.postId = p.id;
+    appendText(art, p);
+    if (p.quote) art.append(quoteNode(p.quote));
+    if (p.photo || p.media) {
+      const box = el('div', 'otx-media-box');
+      if (p.photo) box.append(photoNode(p));
+      else if (p.media.refused) {
+        box.classList.add('is-refused');
+        box.append(el('p', 'otx-media-msg', 'Média non pris en charge'));
+      } else {
+        let rec = vids.get(p.id);
+        if (rec && rec.url !== p.media.url) { dropPlayer(p.id); rec = null; }
+        if (!rec) { rec = makePlayer(p); vids.set(p.id, rec); }
+        if (!rec.el) box.append(el('p', 'otx-media-msg', rec.closed ? 'Lecture arrêtée (X quitté)' : 'Vidéo illisible sur cette TV'));
+        else if (!(detailSlot && rec.el.parentNode === detailSlot)) box.append(rec.el);
+        if (rec.bar) box.append(rec.bar);
+        box.append(el('div', 'otx-media-state'));
+      }
+      art.append(box);
+    }
+    const row = el('div', 'otx-row otx-actions');
+    for (const c of postCtrls(hasMedia(p.id))) row.append(ctrlButton(c, 'otx-act'));
+    const note = el('p', 'otx-note');
+    note.setAttribute('aria-live', 'polite');
+    art.append(row, note);
+    dirty.add(p.id);
+    cards.set(p.id, art);
+    return art;
+  }
+  // Bounded lane: the selected decoder and its two immediate neighbours. Never
+  // detach the selected element while advancing. Small batches keep both clips warm.
+  function syncWindow() {
+    if (center === nav.postId) return;
+    center = nav.postId;
+    const i = positions.get(center) ?? 0;
+    const start = Math.max(0, Math.min(i - 1, posts.length - 3));
+    const around = posts.length <= 5 ? posts : posts.slice(start, start + 3);
+    const keep = new Set(around.map(p => p.id));
+    for (const id of vids.keys()) if (!keep.has(id) || !hasMedia(id)) dropPlayer(id);
+    for (const [id, art] of cards) if (!keep.has(id)) { art.remove(); cards.delete(id); }
+    let previous = null;
+    for (const p of around) {
+      let card = cards.get(p.id);
+      if (!card) {
+        card = makeCard(p);
+        if (previous) previous.after(card); else lane.prepend(card);
+      }
+      previous = card;
+    }
+  }
+  function buildCards() {
+    center = placed = painted = undefined;
+    cards.clear();
+    lane.replaceChildren();
+    syncWindow();
+  }
   function playerLabel(id) {
     const v = vids.get(id) && vids.get(id).el;
     if (!v || v.error) return { icon: '!', label: 'Vidéo illisible', next: 'Vidéo illisible sur cette TV', state: 'error' };
@@ -395,21 +493,31 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     return { icon: '×', label: 'Son coupé', next: v.paused ? 'Le son suit la vidéo sélectionnée' : 'OK active le son de cette vidéo', state: 'off' };
   }
 
+  function label(b, l) {
+    if (b.dataset.next !== l.next || b.lastChild?.textContent !== l.label) {
+      b.replaceChildren(el('span', 'otx-icon', l.icon), el('span', 'otx-label', l.label));
+      b.dataset.next = l.next;
+    }
+  }
   function paintCtrl(b, id) {
     const c = b.dataset.ctrl;
     if (c === 'media' || c === 'sound') {
       const l = c === 'media' ? playerLabel(id) : soundLabel(id);
-      b.textContent = '';
-      b.append(el('span', 'otx-icon', l.icon), el('span', 'otx-label', l.label));
+      label(b, l);
       b.dataset.state = l.state;
-      b.dataset.next = l.next;
       return;
     }
     const st = actState(id)[c];
     const cap = caps[c];
+    if (c === 'like' && manualLike(id)) {
+      label(b, { icon: '♡', label: 'Aimer sur iPhone', next: 'OK affiche un QR · Confirme sur ton téléphone' });
+      b.dataset.state = 'phone';
+      b.setAttribute('aria-disabled', 'false');
+      b.removeAttribute('aria-pressed');
+      return;
+    }
     const l = actionLabel(c, st, cap);
-    b.textContent = '';
-    b.append(el('span', 'otx-icon', l.icon), el('span', 'otx-label', l.label));
+    label(b, l);
     b.dataset.state = cap !== 'on' ? 'disabled' : st.pending ? 'pending' : st.value === true ? 'on' : st.value === false ? 'off' : 'unknown';
     b.setAttribute('aria-disabled', cap !== 'on' ? 'true' : 'false');
     b.setAttribute('aria-pressed', st.value === true ? 'true' : st.value === false ? 'false' : 'mixed');
@@ -425,25 +533,40 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
 
   // Help lists only what → actually offers; a closed action is not advertised.
   function postHelp(id) {
-    const open = postCtrls(hasMedia(id)).filter((c) => !KINDS.includes(c) || caps[c] === 'on').map((c) => CTRL_NAMES[c]);
-    return `↑ ↓ Publications · ${open.length ? `→ ${open.join(', ')} · ` : ''}OK Ouvrir · Retour Quitter`;
+    const open = postCtrls(hasMedia(id)).filter((c) => !KINDS.includes(c) || caps[c] === 'on').filter(c => c !== 'like' || !canFocusLike(id)).map((c) => CTRL_NAMES[c]);
+    const quick = canFocusLike(id) ? (manualLike(id) ? '← Aimer sur iPhone · ' : '← J’aime · ') : '';
+    return `↑ ↓ Publications · ${quick}${open.length ? `→ ${open.join(', ')} · ` : ''}OK Ouvrir · Retour Quitter`;
   }
 
   // Tell the controller what is selected/blocked, after layout (rects are read synchronously).
   // The refresh zone deselects (sound off); the exit question blocks (sound off) but keeps
   // the selection so « Rester » gives the sound back without another key.
+  let interrupted = null;
+  function forgetInterrupted() { interrupted = null; }
   function syncMedia() {
-    const modal = nav.view === 'exit' || nav.view === 'menu';
+    const modal = ['exit', 'menu', 'handoff'].includes(nav.view);
     const onRefresh = nav.zone === 'refresh' && (nav.view === 'feed' || (modal && nav.back === 'feed'));
     const sel = screen.kind === 'ready' && !onRefresh ? nav.postId : null;
     const blocked = modal;
+    const video = vids.get(sel)?.el;
+    const returning = !blocked && mBlocked && video && interrupted === video;
+    if (blocked && !mBlocked && video && !video.paused && !video.ended) interrupted = video;
+    if (!blocked) forgetInterrupted();
     if (blocked !== mBlocked) { mBlocked = blocked; media.setBlocked(blocked); }
     if (sel !== mSel) { mSel = sel; media.select(sel); } else media.refresh();
+    // « Rester » resumes only what this dialog interrupted, never a manual pause.
+    if (returning && !closed && video.paused && !video.ended && document.visibilityState === 'visible' && document.hasFocus()) {
+      video.play().catch(() => queueRender());
+    }
   }
 
   let focusTarget = null;
   function render() {
     const ready = screen.kind === 'ready';
+    handoff.hidden = nav.view !== 'handoff';
+    if (ready) syncWindow();
+    const pos = ready ? `${menu ? 'Abonnements · ' : ''}${positions.get(nav.postId) + 1} / ${ids.length}` : '';
+    if (count.textContent !== pos) count.textContent = pos;
     app.dataset.screen = screen.kind;
     app.dataset.view = nav.view;
     status.hidden = ready;
@@ -453,12 +576,17 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     refresh.hidden = !ready;
     headMenu.hidden = !ready || !menu;
     menuBox.hidden = nav.view !== 'menu';
-    detail.hidden = !(ready && (nav.view === 'detail' || (nav.view === 'exit' && nav.back === 'detail')));
+    detail.hidden = !(ready && (nav.view === 'detail' || (nav.back === 'detail' && (nav.view === 'exit' || nav.view === 'handoff'))));
     exit.hidden = nav.view !== 'exit';
 
     if (ready && nav.view === 'detail' && detailFor !== nav.postId) openDetail(nav.postId);
 
-    for (const [id, art] of cards) {
+    dirty.add(nav.postId);
+    dirty.add(painted);
+    painted = nav.postId;
+    for (const id of dirty) {
+      const art = cards.get(id);
+      if (!art) continue;
       const sel = id === nav.postId;
       art.classList.toggle('is-selected', sel);
       art.setAttribute('aria-current', sel ? 'true' : 'false');
@@ -480,6 +608,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       art.querySelector('.otx-note').textContent = noteFor(id);
     }
 
+    dirty.clear();
     if (!detail.hidden && detailFor) {
       const ctrls = detail.querySelectorAll('.otx-ctrl');
       ctrls.forEach((b, i) => {
@@ -503,7 +632,8 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     // focus + help text
     let target = null;
     let hint = '';
-    if (nav.view === 'exit') { target = nav.exitChoice ? leave : stay; hint = HELP.exit; }
+    if (!handoff.hidden) { target = handoff; hint = 'Retour Fermer le QR · Aucune action automatique'; }
+    else if (nav.view === 'exit') { target = nav.exitChoice ? leave : stay; hint = HELP.exit; }
     else if (nav.view === 'menu') { target = menuBtns[nav.menuChoice] || null; hint = HELP.menu; }
     else if (!ready) {
       target = screen.kind === 'loading' ? status : (headSel ? statusMenu : statusBtn);
@@ -521,21 +651,20 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
       const art = cards.get(nav.postId);
       if (nav.zone === 'action' && art) {
         target = art.querySelector('.otx-act.is-focus');
-        hint = `${target ? target.dataset.next : ''} · ← Publication · Retour Publication`;
+        hint = `${target ? target.dataset.next : ''} · ← → Choisir · Retour Publication`;
       } else { target = art; hint = postHelp(nav.postId); }
     }
-    help.textContent = hint;
-    if (target) {
-      if (document.activeElement !== target) target.focus({ preventScroll: true });
-    }
+    if (help.textContent !== hint) help.textContent = hint;
+    if (target && document.activeElement !== target) target.focus({ preventScroll: true });
     focusTarget = target;
-    placeLane();
+    if (placed !== nav.postId) placeLane();
     syncMedia();
   }
 
   function placeLane() {
     const art = cards.get(nav.postId);
     if (!art || feedBox.hidden) return;
+    placed = nav.postId;
     const y = Math.max(0, art.offsetTop - 24);
     lane.style.transform = `translateY(${-y}px)`;
   }
@@ -545,6 +674,7 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
   function handoffExit() {
     closeDetail();
     closed = true;
+    loadSeq++;
     lastExit = media.exit({ handoff: true });
     for (const rec of vids.values()) if (rec.el) rec.el.remove();
     vids.clear();
@@ -576,22 +706,29 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     if (!k) return;
     e.preventDefault();
     e.stopPropagation();
-    if (!e.isTrusted) return;
+    if (!e.isTrusted || closed) return;
     if (k === 'ok') {
       if (e.repeat || okHeld) return;
       okHeld = true;
     } else if (k === 'back' && e.repeat) return;
-    const ctx = { screen: screen.kind, ids: posts.map((p) => p.id), hasMedia, menu: menuSize };
+    if (!handoff.hidden) { if (k === 'back') dismissLike(); return; }
+    if (nav.view === 'detail' && (k === 'up' || k === 'down')) {
+      const text = detail.querySelector('.otx-detail-text');
+      if (text) text.scrollTop += (k === 'up' ? -1 : 1) * Math.max(80, text.clientHeight - 80);
+      return;
+    }
+    const ctx = { screen: screen.kind, ids, hasMedia, menu: menuSize, quickLike: canFocusLike(nav.postId) };
     const r = reduce(nav, k, ctx);
     nav = r.s;
     run(r.effect);
     render();
   }
   function onKeyUp(e) {
-    if (keyOf(e) === 'ok') okHeld = false;
+    if (e.isTrusted && keyOf(e) === 'ok') okHeld = false;
     if (keyOf(e)) { e.preventDefault(); e.stopPropagation(); }
   }
-  function onBlur() { okHeld = false; }
+  function onBlur() { okHeld = false; forgetInterrupted(); }
+  document.addEventListener('visibilitychange', forgetInterrupted);
   // No pointer path to an action: TV remote only.
   function onClick(e) { if (app.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } }
 
@@ -617,16 +754,20 @@ export function createApp({ root, data, mode, onExit = () => {}, mediaOrigins = 
     // play or a reload; nothing after « Quitter X ».
     back() {
       if (closed) return false;
-      const r = reduce(nav, 'back', { screen: screen.kind, ids: posts.map((p) => p.id), hasMedia, menu: menuSize });
+      if (!handoff.hidden) { dismissLike(); return true; }
+      const r = reduce(nav, 'back', { screen: screen.kind, ids, hasMedia, menu: menuSize, quickLike: canFocusLike(nav.postId) });
       nav = r.s;
       if (r.effect && r.effect.type === 'close') run(r.effect);
       render();
       return true;
     },
     destroy() {
+      closed = true;
+      loadSeq++;
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', forgetInterrupted);
       document.removeEventListener('click', onClick, true);
       window.removeEventListener('resize', placeLane);
       closeDetail();

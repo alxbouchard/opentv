@@ -83,7 +83,7 @@ FILES = {"": ("index.html", "text/html; charset=utf-8"), "index.html": ("index.h
          # QR LOCAL de l'URL d'autorisation : le générateur déjà livré pour /tv (cfg.qrcode_js), aucun service externe
          "qrcode.js": ("qrcode.js", JS), "remote.mjs": ("remote.mjs", JS)}
 # médias : même origine ou le CDN vidéo de X (aligné sur MEDIA_ORIGINS d'account.mjs et la CSP du client web)
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://pbs.twimg.com; connect-src 'self'; "
        "media-src 'self' https://video.twimg.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 MAX_BYTES = 1024 * 1024
 ACTION_BODY_MAX = 512

@@ -104,6 +104,7 @@ export function reduce(s, key, ctx) {
     return same;
   }
   if (s.zone === 'post') {
+    if (key === 'left' && ctx.quickLike) return out({ ...s, zone: 'action', action: postCtrls(ctx.hasMedia(s.postId)).indexOf('like') });
     if (key === 'right') return out({ ...s, zone: 'action', action: 0 });
     if (key === 'ok') return out({ ...s, view: 'detail', ctrl: 0 }, { type: 'open', postId: s.postId });
     if (key === 'back') return toExit();

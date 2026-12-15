@@ -82,7 +82,7 @@ const HOWTO = 'OK sur « Connecter » affiche un QR. Scanne-le avec l’appareil
   'mot de passe.';
 const FEED_REFUSED = {
   api_disabled: 'Compte relié. Lecture du fil désactivée : aucun budget d’API n’est autorisé sur cette boîte. ' +
-    'Aucune requête n’est envoyée à X, donc aucun coût.',
+    'Aucune requête n’est envoyée à X, donc aucun coût. Pour ton fil actuel, reviens à OpenTV et choisis la tuile X.',
   budget_exhausted: 'Plafond quotidien de requêtes atteint sur cette boîte. Rien n’est envoyé à X avant minuit UTC.',
   credits: 'X refuse la lecture : crédits d’API épuisés ou plafond de dépense atteint dans la console X. OpenTV ne ' +
     'facture rien et ne réessaie pas tout seul.',
@@ -288,7 +288,12 @@ function mountFeed() {
   document.documentElement.dataset.otxMedia = 'media.mjs#createMediaController';
   interceptExit(keyOf);
   const mine = createApp({
-    root, mode: 'compte', mediaOrigins: MEDIA_ORIGINS, onExit: goHome,
+    root, mode: 'compte', mediaOrigins: MEDIA_ORIGINS, onExit: goHome, allowPhotos: true,
+    drawLikeQR(id) {
+      if (typeof id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(id)) return null;
+      const qr = drawQR('https://x.com/intent/like?tweet_id=' + id, 510);
+      return qr.dataset.qr === 'ok' ? qr : null;
+    },
     data: createGatewayData({ fetch: feedFetch((code) => { if (app === mine) route(code); }) }),
     menu: {
       label: 'Compte X',

@@ -795,7 +795,11 @@ class TestXAccountLinkBrowser(unittest.TestCase):
         self.assertTrue(any("NASA" in a for a in fd["authors"]), fd["authors"])
         self.assertTrue(any(v["src"] == "https://video.twimg.com/hi.mp4" and v["rs"] >= 2 for v in fd["videos"]),
                         fd["videos"])
-        self.assertEqual(sorted(fd["caps"]), ["bookmark:disabled", "like:disabled"])   # aucune écriture consentie
+        self.assertEqual(sorted(fd["caps"]), ["bookmark:disabled", "like:phone"])   # aucune écriture consentie
+        self.assertEqual(fd["shortcut"], "phone")
+        self.assertEqual(decode_qr(fd["phone"]), "https://x.com/intent/like?tweet_id=1900000000000000001")
+        self.assertEqual(fd["returned"], ["1900000000000000001", "phone", 0])
+        self.assertEqual(fd["phoneRequests"], [])
         paths = [e[2] for e in o.api_calls()]
         self.assertEqual(len(paths), 2, paths)
         self.assertEqual(o.mutations(), [])

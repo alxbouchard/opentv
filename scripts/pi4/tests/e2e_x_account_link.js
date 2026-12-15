@@ -163,6 +163,18 @@ const expect = async (want) => { const c = await next(); if (c !== want) { throw
       clicks: 0 };
     feed.api = apiReqs(r0);
     if (cfg.shots) { await page.screenshot({ path: cfg.shots + "/feed-1080p.png" }); }
+    await press("ArrowLeft");
+    feed.shortcut = await passive("document.activeElement.dataset.state");
+    await page.keyboard.down("Enter");
+    for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await until("document.querySelector('.otx-handoff:not([hidden]) canvas[data-qr=ok]') !== null", "QR de l’intention");
+    feed.phone = cfg.shots + "/like-phone.png";
+    await page.screenshot({ path: feed.phone });
+    await press("ArrowDown");
+    await press("Escape");
+    feed.returned = await passive("[document.querySelector('.otx-post.is-selected')?.dataset.postId, document.activeElement.dataset.state, document.querySelectorAll('canvas').length]");
+    feed.phoneRequests = apiReqs(r0).filter(e => e.includes('action'));
     say("FEED " + JSON.stringify(feed));
 
     // ---------- Déconnecter, flèches + OK seulement, avec confirmation

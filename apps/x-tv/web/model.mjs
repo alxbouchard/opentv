@@ -58,7 +58,28 @@ function quoteOf(q) {
 
 // Validates the feed array and freezes each post. Duplicate or empty ids make the
 // whole feed unusable: an action must never be able to target an ambiguous post.
-export function normalizeFeed(raw, { origin, mediaOrigins = [] } = {}) {
+function timestamp(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(s)) return null;
+  const d = new Date(s);
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 19) === s.slice(0, 19) ? s : null;
+}
+
+// Same small allowlist as the official adapter. Never accept arbitrary URL parameters.
+function photoUrl(s) {
+  if (typeof s !== 'string' || s.length > 320) return null;
+  const parts = /^https:\/\/pbs\.twimg\.com\/media\/[A-Za-z0-9_-]{1,160}(?:\.(jpg|jpeg|png|webp))?(?:\?([A-Za-z0-9=&]+))?$/.exec(s);
+  if (!parts) return null;
+  const query = new URLSearchParams(parts[2]);
+  if (new Set(query.keys()).size !== query.size) return null;
+  for (const [key, value] of query) {
+    if (key === 'name' && /^(thumb|small|medium|large|orig|4096x4096)$/.test(value)) continue;
+    if (key === 'format' && /^(jpg|jpeg|png|webp)$/.test(value) && (!parts[1] || parts[1] === value)) continue;
+    return null;
+  }
+  return (parts[1] || query.has('format')) ? s : null;
+}
+
+export function normalizeFeed(raw, { origin, mediaOrigins = [], allowPhotos = false } = {}) {
   if (!Array.isArray(raw)) throw new FeedError('format');
   const seen = new Set();
   return Object.freeze(raw.map((p) => {
@@ -77,6 +98,9 @@ export function normalizeFeed(raw, { origin, mediaOrigins = [] } = {}) {
       liked: tri(p.liked),
       bookmarked: tri(p.bookmarked),
       media: media && Object.freeze(media),
+      photo: !media && allowPhotos === true ? photoUrl(p.photoUrl) : null,
+      createdAt: timestamp(p.createdAt),
+      likeTarget: p.likeTarget === id && /^[1-9][0-9]{0,19}$/.test(id) ? id : null,
       quote: quoteOf(p.quote),
     });
   }));

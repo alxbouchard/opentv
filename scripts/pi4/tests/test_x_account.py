@@ -176,7 +176,11 @@ class TestFlagAndRollback(Base):
         self.assertNotIn("createDemoData", acc)
         self.assertNotIn("mode: 'demo'", acc)
         self.assertIn("mode: 'compte'", acc)
-        # seule URL de X : le préfixe officiel d'autorisation, comparé (startsWith) avant de dessiner le QR ; jamais
+        # Deux destinations de QR uniquement : consentement et intention de J’aime sur le téléphone. Jamais
+        intent = "const qr = drawQR('https://x.com/intent/like?tweet_id=' + id, 510);"
+        self.assertEqual(acc.count(intent), 1)
+        self.assertIn(r"if (typeof id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(id)) return null;", acc)
+        acc = acc.replace(intent, '')
         # une navigation (seul location.replace(HOME) existe)
         auth = "const AUTHORIZE = 'https://x.com/i/oauth2/authorize?';"
         self.assertEqual(acc.count(auth), 1)
@@ -199,6 +203,7 @@ class TestStaticRoute(Base):
         self.assertNotIn("{{TV_KEY}}", body)
         self.assertEqual(h["content-security-policy"], xaccount.CSP)
         self.assertIn("connect-src 'self'", xaccount.CSP)
+        self.assertIn("img-src 'self' data: https://pbs.twimg.com;", xaccount.CSP)
         self.assertIn("media-src 'self' https://video.twimg.com;", xaccount.CSP)
         for name in ("account.mjs", "app.mjs", "data.mjs", "media.mjs", "model.mjs", "nav.mjs"):
             st, h, b = s.req("GET", "/x-account/" + name)

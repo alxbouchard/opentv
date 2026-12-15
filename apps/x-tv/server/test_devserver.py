@@ -238,7 +238,9 @@ class Flow(Base):
         self.assertEqual(set(body), {"posts", "capabilities"})
         self.assertEqual(body["capabilities"], {"like": False, "bookmark": True})
         p1 = self.post_state(body["posts"], P1)
-        self.assertEqual(set(p1), {"id", "author", "text", "liked", "bookmarked", "videoUrl"})
+        self.assertEqual(set(p1), {"id", "author", "text", "liked", "bookmarked", "videoUrl",
+                                   "createdAt", "photoUrl", "likeTarget"})
+        self.assertEqual(p1["likeTarget"], P1)
         self.assertIs(p1["bookmarked"], False)
         self.assertIs(self.post_state(body["posts"], P2)["bookmarked"], True)
         self.assertEqual(p1["videoUrl"], "https://video.twimg.com/hi.mp4")

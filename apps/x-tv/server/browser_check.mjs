@@ -21,17 +21,26 @@ try {
     assert(!/DÉMO/.test(await page.locator('body').innerText()));
   };
   const post='1900000000000000001';
-  const state=page.locator(`article[data-post-id="${post}"] [data-kind="bookmark"]`).first();
-  const focus=()=>page.evaluate(()=>document.activeElement.dataset.kind);
-  await go(); assert.equal(await state.getAttribute('data-state'),'off');
-  await page.keyboard.press('ArrowRight'); assert.equal(await focus(),'like');
-  await page.keyboard.press('Enter');
-  await page.keyboard.press('ArrowRight'); assert.equal(await focus(),'bookmark');
-  await page.keyboard.down('Enter'); await page.keyboard.down('Enter'); await page.keyboard.down('Enter');
+  const kind = process.env.FIXTURE_KIND;
+  assert.ok(['bookmark', 'like'].includes(kind));
+  const state = page.locator(`article[data-post-id="${post}"] [data-kind="${kind}"]`).first();
+  const focus = () => page.evaluate(() => document.activeElement.dataset.kind);
+  await go(); assert.equal(await state.getAttribute('data-state'), 'off');
+  if (kind === 'bookmark') {
+    await page.keyboard.press('ArrowRight'); assert.equal(await focus(), 'like');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowRight');
+  } else {
+    await page.keyboard.press('ArrowLeft');
+  }
+  assert.equal(await focus(), kind);
+  assert.deepEqual(sent, []);
+  await page.keyboard.down('Enter');
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
-  await page.waitForFunction(id=>document.querySelector(`article[data-post-id="${id}"] [data-kind="bookmark"]`)?.dataset.state==='on',post);
-  assert.deepEqual(sent,[{postId:post,kind:'bookmark',desired:true}]);
-  await go(); assert.equal(await state.getAttribute('data-state'),'on');
-  assert.deepEqual(escaped,[]);
-  console.log('PASS: closed Like sends nothing; held OK sends one bookmark; reopened fixture shows saved state.');
+  await page.waitForFunction(([id, action]) => document.querySelector(`article[data-post-id="${id}"] [data-kind="${action}"]`)?.dataset.state === 'on', [post, kind]);
+  assert.deepEqual(sent, [{postId:post,kind,desired:true}]);
+  await go(); assert.equal(await state.getAttribute('data-state'), 'on');
+  assert.deepEqual(escaped, []);
+  console.log(`PASS: held OK sends one ${kind}; reopened fixture shows saved state.`);
 } finally { await browser.close(); }

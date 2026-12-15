@@ -1,6 +1,16 @@
 # OpenTV X — client TV autonome (Pi 4, télécommande Samsung)
 
+**0.9.0 — client X de salon.** `X` garde le site officiel et son profil. `X · Compte` et `X · Essai` partagent désormais une interface 1080p, une publication par écran. Sur le fil, ↑ ↓ change de publication et lance sa vidéo avec le son, ← cible le cœur sans agir, → donne accès aux commandes, OK ouvre le détail, ↑ ↓ y fait défiler le texte. L’essai reste fictif, sans requête X. Le bouton Son respecte la sourdine volontaire du post. Un refus d’autoplay à froid est indiqué et nécessite un geste réel. Aucune modification des réglages audio ni du navigateur.
+
+Le fil autonome est celui des **Abonnements** par ordre antéchronologique, pas « Pour toi ». La connexion seule ne donne ni budget de lecture ni droit d’écriture. Lecture payante désactivée par défaut. Sur l’offre libre-service, pas de J’aime par API ([changement du 20 avril 2026](https://docs.x.com/changelog)). Quand le fil autorisé fournit une cible vérifiée, ← puis OK sur « Aimer sur iPhone » affiche un QR local vers [l’intention de X](https://docs.x.com/x-for-websites/web-intents/overview). Seul le propriétaire décide sur son téléphone. La TV ne navigue pas sur X, ne marque pas le post comme aimé et ne déduit aucun succès du scan. Retour ferme le QR. Ce chemin nécessite un post réel déjà chargé : avec le budget fermé, utiliser la tuile X actuelle.
+
 Nouveau client de salon, écrit depuis zéro. Ce n’est ni l’extension `scripts/pi4/x-tv-extension/` ni la maquette `labs/x-salon/`, qui restent inchangées. Aucun champ de saisie : tout se fait avec ↑ ↓ ← → OK Retour.
+
+## Navigation et charge
+
+Sur les longs fils, fenêtre glissante de trois cartes au maximum : la sélection et ses voisines ; les petits lots (cinq messages ou moins) restent montés. Les changements de focus ne remplacent pas le lecteur. Quitter la fenêtre décharge le média mais conserve le choix de sourdine. Une modale interrompt le son et la vidéo ; fermer la modale reprend seulement une lecture qu’elle a interrompue. L’arrière-plan reste silencieux. La source privilégie un MP4 jusqu’à 3 Mbit/s, à défaut le débit valide le plus faible. Photos via `pbs.twimg.com/media/` uniquement dans le client Compte du Pi. Ni les citations ni les republications ne fournissent de cible de substitution.
+
+Le banc `node test/salon.browser.mjs` (mêmes variables que `test/e2e.mjs`) simule 100 publications vidéo en local. Mesure entre événement clavier et prochain `requestAnimationFrame` après lecture de la géométrie, pas le décodage, la latence HDMI ou la fluidité du Pi. `server/browser_check.py` teste deux droits fictifs distincts, avec relecture des écritures sur FakeX seulement. Ne pas présenter ces résultats comme un J’aime réel ni comme une mesure sur iPhone.
 
 ## Modes
 
@@ -20,7 +30,7 @@ Nouveau client de salon, écrit depuis zéro. Ce n’est ni l’extension `scrip
 | Touche | Fil | Actions (→) | Détail (OK) |
 |---|---|---|---|
 | ↑ ↓ | publication précédente/suivante (↑ sur la première : Actualiser) ; la vidéo du post sélectionné démarre avec le son, la précédente est mise en pause | change de publication, revient au post | — |
-| → / ← | → contrôles du post : ▶ Vidéo, Son (si vidéo), J’aime, Signet | parcourt les contrôles, ← sur le premier → post | mêmes contrôles |
+| → / ← | ← raccourci cœur si proposé ; → contrôles du post : ▶ Vidéo, Son (si vidéo), J’aime, Signet | parcourt les contrôles, ← sur le premier → post | mêmes contrôles |
 | OK | ouvre le détail | une seule action par pression, maintien compris | lecture/pause, son ou action |
 | Retour | demande « Quitter X ? » (Rester par défaut) | revient au post | revient au même post du fil |
 

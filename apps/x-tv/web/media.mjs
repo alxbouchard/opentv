@@ -336,8 +336,9 @@ export function createMediaController(opts = {}) {
     [doc, "visibilitychange", onVisibility, false],
     [win, "pagehide", onPageHide, true],
     [win, "pageshow", () => { pageHidden = false; schedule(); }, true],
-    [win, "blur", () => { if (playOnSelect) { unfocused = true; evaluate(); } }, true],
-    [win, "focus", () => { unfocused = false; schedule(); }, true],
+    // A captured event from a focused control is not a loss of window focus.
+    [win, "blur", (e) => { if (e.target === win && playOnSelect) { unfocused = true; evaluate(); } }, true],
+    [win, "focus", (e) => { if (e.target === win) { unfocused = false; schedule(); } }, true],
   ];
   for (const [t, n, fn, o] of listeners) { t.addEventListener(n, fn, o); }
 
