@@ -33,7 +33,7 @@ STALE = "Le fil a changé : choisis de nouveau le post avec ↑ ↓, puis →."
 OK_KEY = "OK n'est pas arrivé comme Entrée : Chromium n'a pas activé le bouton."
 OK_PAGE = "OK reçu. Aucun clic natif observé ; vérifie l’état du bouton dans X."
 OK_NONE = "OK n'a pas activé le bouton (aucun clic natif vu par OpenTV)."
-SAME = ["OK reçu, mais X n'a pas changé J'aime à l'écran.", "OK reçu, mais X n'a pas changé Enregistrer à l'écran."]
+SAME = ["J’aime non confirmé. Vérifie le cœur avant de réappuyer.", "Enregistrement non confirmé. Vérifie tes signets avant de réappuyer."]
 SILENT_REFS = ("52f2f00", "35dba31")   # 0.7.25 et le suivi du clic seul : état inchangé jamais signalé
 
 
@@ -56,6 +56,12 @@ class TestOkStatic(unittest.TestCase):
         self.assertEqual(int(re.search(r"const STATE_MS = (\d+);", src).group(1)), 1500)
         js = w[w.index("function judgeState(w)"):]
         self.assertIn("if (stWatch !== w) { return; }", js)
+        release = w[w.index("function okReleased(e)"):w.index("function kindState(")]
+        self.assertIn("!e.isTrusted", release)
+        self.assertIn("(e.code || e.key) !== heldAction.code", release)
+        self.assertEqual(src.count("setTimeout(() => judgeState("), 1)
+        self.assertIn("setTimeout(() => judgeState(state), STATE_MS)", release)
+        self.assertIn("setTimeout(quitActions, OK_HOLD_MS)", w)
         self.assertIn("if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key", js)
         self.assertIn("if (kindState(p, w.kind) === w.before) {\n      toast(MSG_X_SAME[w.kind]);", js)
         self.assertIn('window.addEventListener("pagehide", clearOffer, true);', src)

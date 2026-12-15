@@ -93,7 +93,8 @@
   const MSG_OK_NONE = "OK n'a pas activé le bouton (aucun clic natif vu par OpenTV).";
   // OK reçu par X (clic natif vu, ou [role=button] qui agit lui-même) mais état AFFICHÉ inchangé : constat d'écran,
   // jamais une panne du serveur supposée, jamais un succès annoncé
-  const MSG_X_SAME = ["OK reçu, mais X n'a pas changé J'aime à l'écran.", "OK reçu, mais X n'a pas changé Enregistrer à l'écran."];
+  const MSG_X_SAME = ["J’aime non confirmé. Vérifie le cœur avant de réappuyer.", "Enregistrement non confirmé. Vérifie tes signets avant de réappuyer."];
+  const OK_HOLD_MS = 5000;   // perte du relâchement : abandon, jamais une autorisation au délai
   const STATE_MS = 1500;   // délai borné laissé à X pour afficher le nouvel état (mise à jour tardive comprise)
   const MSG_SND_PICK = ["Vidéo choisie : son coupé. OK active le son.", "Vidéo choisie : son actif. OK coupe le son."];
   const MSG_SND_ON = "Son activé pour cette vidéo seulement.";
@@ -123,6 +124,8 @@
   let staleOk = false;
   // OK humain laissé à Chromium (vrai <button> J'aime / Enregistrer vérifié) : { btn, ev, clicked } jusqu'au relâché
   let okWatch = null;
+  let heldAction = null;   // touche physique + délai de sécurité, jamais une autorisation d'agir
+  let warning = null;      // état local ayant produit l’avis, au plus jusqu’à sa disparition
   // état affiché du MÊME genre sur le MÊME post (permalien du choix) au moment de l'OK : { post, key, kind, before, timer }
   let stWatch = null;
   let lostOffer = false;   // une séquence →→ OK en cours ne doit jamais retirer un J’aime tardif
@@ -236,7 +239,12 @@
       help.appendChild(document.createTextNode(" " + h[1]));
     });
   }
+  function clearWarning() {
+    if (warning && toastEl && toastEl.textContent === MSG_X_SAME[warning.kind]) { toastEl.hidden = true; }
+    warning = null;
+  }
   function toast(text, forSound = false) {
+    warning = null;
     soundToast = forSound;
     if (!toastEl || !toastEl.isConnected) {
       toastEl = el("div", "otvx-toast");
@@ -246,7 +254,7 @@
     toastEl.textContent = String(text || "").slice(0, 200);
     toastEl.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { if (toastEl) { toastEl.hidden = true; } }, TOAST_MS);
+    toastTimer = setTimeout(() => { warning = null; if (toastEl) { toastEl.hidden = true; } }, TOAST_MS);
   }
 
   // ---- message PROPRE de X (role=status/alert, toast) rendu sous le bandeau d'aide : l'aide s'efface (visibility, même
@@ -381,6 +389,7 @@
     }
   }
   function focusAction(btn) {
+    clearWarning();
     exitSound();
     clearActMarks(btn);
     chosenButtons.add(btn);
@@ -393,6 +402,8 @@
     ensureHelp(true);
   }
   function exitActions() {
+    clearWarning();
+    if (heldAction) { endHold(); okWatch = null; stopState(); }
     const hadOffer = !!offer;
     offer = null;
     exitSound();
@@ -420,9 +431,15 @@
   // disparu (J'aime retiré, Enregistrer resté au même rang) ou ambigu : jamais un bouton d'un autre genre
   function restoreAct() {
     if (!actEl || actEl.isConnected || !focused || !focused.isConnected || actKey === null ||
+        !document.hasFocus() || document.hidden || !topLevel(focused) || !NAV || !NAV.renderedPost(focused) ||
+        !focused.closest(COLUMN_SEL) || focused.closest(COLUMN_SEL) !== document.querySelector(COLUMN_SEL) ||
         actKind < 0 || permalink(focused) !== actKey) { return false; }
     const same = actions(focused).filter((b) => kindOf(b) === actKind);
     if (same.length !== 1) { return false; }
+    if (actKind < 2 && (same[0].closest('[role="link"]') || quotedMedia(focused, same[0]))) { return false; }
+    // Si le bouton disparaît pendant OK, cibler le nouveau maintenant détournerait le keyup de la page.
+    // Laisser le focus natif intact ; la sélection sera revérifiée au refresh après relâchement.
+    if (heldAction) { clearActMarks(null); return true; }
     focusAction(same[0]);
     return true;
   }
@@ -474,12 +491,18 @@
   // n'a pas empêché l'action par défaut du keydown. On OBSERVE ce clic, jamais on ne le remplace : sans lui, un message
   // dit pourquoi (touche, page, aucun clic) au lieu d'un « OK Activer » muet. [role=button] : la page agit elle-même
   // (keyup), aucun clic attendu. Ensuite (clic vu, ou [role=button]) : état AFFICHÉ du même genre relu après STATE_MS
-  // sur le même post ; inchangé -> constat « OK reçu, mais X n'a pas changé … ». Bouton son : hors de ce suivi.
+  // après le RELÂCHEMENT. Ni le texte d’une notification ni un clic ne prouvent la persistance du compte.
+  function endHold() {
+    if (heldAction) { clearTimeout(heldAction.timer); heldAction = null; }
+  }
   function watchOk(e, btn) {
+    clearWarning();
+    endHold();
     if (offer) { offer = null; ensureHelp(true); }
     okWatch = null;
     stopState();
     if (actKind > 1) { return; }
+    heldAction = { code: e.code || e.key, timer: setTimeout(quitActions, OK_HOLD_MS) };
     if (btn.tagName === "BUTTON") {
       if (e.key === "Select" || e.key === "Accept") { toast(MSG_OK_KEY); return; }
       okWatch = { btn: btn, ev: e, clicked: false };
@@ -487,8 +510,14 @@
     watchState();
   }
   function okReleased(e) {   // relâché du MÊME OK (tenu compris) : aucun clic natif vu -> dit, jamais un clic forgé
+    if (!heldAction || !e.isTrusted || keyAction(e) !== "ok" || (e.code || e.key) !== heldAction.code) { return; }
+    endHold();
+    // Ne jamais refocaliser pendant la propagation du keyup ; le site peut encore changer sa rangée.
+    if (actEl && !actEl.isConnected && !refreshTimer) { refreshTimer = setTimeout(refresh, REFRESH_MS); }
+    const state = stWatch;
+    if (state) { state.timer = setTimeout(() => judgeState(state), STATE_MS); }
     const w = okWatch;
-    if (!w || !e.isTrusted || keyAction(e) !== "ok") { return; }
+    if (!w) { return; }
     okWatch = null;
     if (!w.clicked) { stopState(); toast(w.ev.defaultPrevented ? MSG_OK_PAGE : MSG_OK_NONE); }
   }
@@ -504,21 +533,18 @@
     const before = focused ? kindState(focused, actKind) : null;
     if (before === null) { okWatch = null; return; }
     const w = { post: focused, key: actKey, kind: actKind, before: before, timer: 0 };
-    w.timer = setTimeout(() => judgeState(w), STATE_MS);
     stWatch = w;
   }
   function judgeState(w) {
     if (stWatch !== w) { return; }
     stWatch = null;
-    const missed = okWatch && !okWatch.clicked;
-    okWatch = null;   // relâché jamais vu : ne pas conserver l’événement ni le bouton
-    if (missed) { return; }
     const p = w.post;
     // post, sélection ou permalien changés, fenêtre modale : rien n'est reproché à X
     if (focused !== p || !p.isConnected || focusedKey !== w.key || permalink(p) !== w.key || dialogOpen() ||
         actKey !== w.key || actKind !== w.kind || !NAV || !NAV.renderedPost(p)) { return; }
     if (kindState(p, w.kind) === w.before) {
       toast(MSG_X_SAME[w.kind]);
+      warning = w;
       if (w.kind === 0 && actionValid(document.activeElement)) { offerIntent(w); }
     }
   }
@@ -613,9 +639,13 @@
       bs[0] === o.heart && bs.length === (o.last === o.heart ? 1 : 2) && bs[bs.length - 1] === o.last;
   }
   function loseOffer() {
+    // Une bascule tardive du cœur invalide l’offre sans inventer un changement de fil.
+    const changed = offer && !offer.selected && focused && offer.post === focused && offer.heart === actEl &&
+      actionValid(document.activeElement) && (actEl.getAttribute("data-testid") === ACTION_TESTIDS[1] ||
+        actEl.getAttribute("aria-pressed") === "true");
     quitActions();
     lostOffer = true;
-    toast(MSG_STALE);
+    if (!changed) { toast(MSG_STALE); }
   }
   function intentKey(a, e) {
     const ae = document.activeElement;
@@ -719,6 +749,12 @@
       e.preventDefault(); e.stopImmediatePropagation(); NAV.markHandled(e);
       return;
     }
+    // Une répétition après retrait du nœud ne vaut pas une nouvelle sélection ; pas de transfert vers →.
+    if (heldAction && actEl && (a === "right" || (a === "ok" && e.repeat && ae !== actEl)) &&
+        !dialogOpen() && (ae === actEl || ae === document.body || ae === document.documentElement)) {
+      e.preventDefault(); e.stopImmediatePropagation(); NAV.markHandled(e);
+      return;
+    }
     const acting = actionButton(ae) || (!!actEl && ae === actEl);
     // Chromium retains native focus through recycling, even at opacity:0. Validate OK before
     // yielding to recovery (including a focus restored by the site AFTER refresh). Controls
@@ -795,6 +831,11 @@
     const on = feedMode();
     document.documentElement.classList.toggle("otvx-tv", on);
     markLanes(on);
+    // Retirer l’avis devenu faux après une mise à jour tardive, sans annoncer un succès.
+    if (warning && (!on || dialogOpen() || focused !== warning.post || !focused.isConnected ||
+        permalink(focused) !== warning.key || actKind !== warning.kind || kindState(focused, actKind) !== warning.before)) {
+      clearWarning();
+    }
     if (focused && !focused.isConnected) { focused = null; focusedKey = null; }
     if (offer && !offerValid()) { loseOffer(); }
     if (actEl && document.activeElement !== actEl) {
@@ -848,8 +889,11 @@
   function clearOffer() {
     okWatch = null;
     stopState();
+    clearWarning();
     if (offer) { quitActions(); lostOffer = true; }
+    else if (heldAction || (actEl && !actEl.isConnected)) { quitActions(); }
   }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearOffer(); } });
   window.addEventListener("blur", clearOffer);
   window.addEventListener("pagehide", clearOffer, true);
   refresh();

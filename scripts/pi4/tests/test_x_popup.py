@@ -27,7 +27,7 @@ XCSS = os.path.join(EXT, "x.css")
 E2E = os.path.join(PI4, "tests", "e2e_x_popup.js")
 REPO = os.path.dirname(os.path.dirname(PI4))
 BASELINE = "505f4f3"   # 0.7.26 : bande toujours au-dessus du message de page
-SAME = "OK reçu, mais X n'a pas changé J'aime à l'écran."
+SAME = "J’aime non confirmé. Vérifie le cœur avant de réappuyer."
 LISTENERS = ('  document.addEventListener("animationend", yieldHelp, true);\n'
              '  document.addEventListener("transitionend", yieldHelp, true);\n')
 SIZE = "r.width >= 24 && r.height >= 16 && "

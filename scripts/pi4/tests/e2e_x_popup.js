@@ -8,7 +8,7 @@
    la part de la pastille réellement visible. elementFromPoint est aussi relevé, mais le bandeau a pointer-events:none :
    le test de point l'ignore et ne peut PAS prouver la visibilité ; seuls les pixels le peuvent.
    Variantes ?pop= : none (contrôle négatif : aucun message), status (bas, b=0), alert (bas, b=24), anim (glisse depuis
-   le bas par style en ligne), css (animation CSS seule, posée HORS écran puis glissée sans aucune mutation DOM), noop (alert + état affiché inchangé : message OpenTV « OK reçu, mais … » en haut),
+   le bas par style en ligne), css (animation CSS seule, posée HORS écran puis glissée sans aucune mutation DOM), noop (alert + état affiché inchangé : message OpenTV « J’aime non confirmé » en haut),
    top (alert en haut : loin du bandeau), above (alert au-dessus du bandeau, b=120), sr (role=alert 1×1 masqué,
    permanent, DANS la bande : jamais une raison d'effacer l'aide).
    argv[2] = module playwright ; argv[3] = JSON {chrome, ext, ext_id, label}. Sortie : une ligne JSON. */
