@@ -388,11 +388,25 @@
       if (n !== keep) { n.removeAttribute(ACT_ATTR); }
     }
   }
+  // Entrée sur un vrai bouton : Chromium génère le clic au keypress. Ne pas armer AUSSI
+  // un gestionnaire délégué du parent au keydown : si le clic remplace le bouton, le keyup
+  // arrive sur BODY et peut inverser l’action. Laisser le bouton, ses vétos, le clic natif
+  // et sa propagation intacts. Aucun changement pour les rôles ARIA (activation au keyup).
+  function nativeEnter(e) {
+    const w = okWatch;
+    if (!w || w.ev !== e || w.btn !== e.currentTarget || e.target !== w.btn ||
+        e.key !== "Enter" || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey ||
+        e.metaKey || e.shiftKey || !nativeAction(w.btn)) { return; }
+    e.stopPropagation();
+  }
   function focusAction(btn) {
     clearWarning();
     exitSound();
     clearActMarks(btn);
-    chosenButtons.add(btn);
+    if (!chosenButtons.has(btn)) {
+      chosenButtons.add(btn);
+      if (nativeAction(btn)) { btn.addEventListener("keydown", nativeEnter); }
+    }
     actEl = btn;
     actKind = kindOf(btn);
     btn.setAttribute(ACT_ATTR, "");

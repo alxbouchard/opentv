@@ -20,9 +20,26 @@ function page() {
     state.press.push([e.type, e.isTrusted]);
     if (mode === "late") { setTimeout(() => set(next), 1900); return; }
     if (mode === "noop") { return; }
-    if (mode === "native") { native(); state.replaced = true; }
+    if (mode === "native" || mode === "delegated") { native(); state.replaced = true; }
     set(next);
     if (mode === "rollback") { setTimeout(() => set(id), 210); }
+  }
+  // A delegated responder arms on bubbling Enter. A click swaps the native button; the
+  // release now lands on BODY and an older responder treats it as another ARIA press.
+  // The native button must keep its own keydown, default click and any local veto.
+  if (mode === "delegated" || mode === "veto") {
+    state.local = 0;
+    get().addEventListener("keydown", e => {
+      if (e.key === "Enter") { state.local++; if (mode === "veto") { e.preventDefault(); } }
+    });
+    document.querySelector("main").addEventListener("keydown", e => {
+      if (e.key !== "Enter" || e.target !== get() || e.defaultPrevented || e.repeat) { return; }
+      document.addEventListener("keyup", function up(k) {
+        if (!k.isTrusted || k.key !== "Enter") { return; }
+        document.removeEventListener("keyup", up);
+        if (k.target === document.body) { state.press.push([k.type, k.isTrusted]); set(id); }
+      });
+    });
   }
   document.addEventListener("click", e => {
     state.clicks.push([e.target.id, e.isTrusted]);
@@ -76,7 +93,7 @@ async function run(ext) {
       state:document.getElementById(new URLSearchParams(location.search).get("id")).dataset.testid,
       warning:document.querySelector(".otvx-toast:not([hidden])")?.textContent || "",
       via:document.querySelector(".otvx-help")?.textContent.includes("via X") || false}));
-    const cases = ext ? ["switch", "native", "slow", "late", "rollback", "noop", "hold", "dialog", "recycle", "lost", "quote", "blur"] : ["switch", "native", "slow"];
+    const cases = ext ? ["delegated", "veto", "switch", "native", "slow", "late", "rollback", "noop", "hold", "dialog", "recycle", "lost", "quote", "blur"] : ["delegated", "veto", "switch", "native", "slow"];
     for (const id of ["like", "bookmark"]) for (const mode of cases) {
       const label = [ext ? "extension" : "native", id, mode].join(":"), next = id === "like" ? "unlike" : "removeBookmark";
       const url = home + "?mode=" + mode + "&id=" + id;
@@ -89,7 +106,7 @@ async function run(ext) {
       }
       assert.equal((await snap()).active, id, label);
       await p.keyboard.down("Enter");
-      const swap = ["switch", "native", "hold", "dialog", "recycle", "lost", "quote", "blur"].includes(mode);
+      const swap = ["delegated", "switch", "native", "hold", "dialog", "recycle", "lost", "quote", "blur"].includes(mode);
       if (swap) { await p.waitForFunction(() => window.log.replaced); }
       if (mode === "hold") {
         await p.evaluate(() => window.dispatchEvent(new KeyboardEvent("keyup", {key:"Enter", code:"Enter"})));
@@ -114,6 +131,16 @@ async function run(ext) {
       assert.deepEqual(after.wrong, [], label);
       if (["dialog", "recycle", "lost", "quote", "blur"].includes(mode)) {
         assert.notEqual(after.active, id, label); assert.deepEqual(after.clicks, [], label); continue;
+      }
+      if (mode === "veto" || mode === "delegated") { assert.equal(after.local, 1, label); }
+      if (mode === "veto") {
+        assert.deepEqual(after.clicks, [], label); assert.deepEqual(after.press, [], label);
+        assert.equal(after.state, id, label); continue;
+      }
+      if (mode === "delegated" && !ext) {
+        assert.deepEqual(after.clicks, [[id, true]], label);
+        assert.deepEqual(after.press, [["click", true], ["keyup", true]], label);
+        assert.equal(after.state, id, label); continue;
       }
       const role = ["switch", "hold", "slow"].includes(mode);
       assert.deepEqual(after.press, [[role ? "keyup" : "click",true]], label);
