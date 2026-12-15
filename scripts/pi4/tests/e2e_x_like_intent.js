@@ -64,6 +64,7 @@ const prompt = `<!doctype html><html><body><div role="dialog" aria-modal="true">
     };
     const select = async () => {
       assert.match(await help(), /→→ Aimer via X/, "no alternative after unchanged heart");
+      assert.match(await help(), /↑ ↓ Post voisin · Retour Revenir/, "retain the feed controls");
       await right(); assert.equal(await p.evaluate(() => document.activeElement.dataset.testid), "bookmark");
       await right(); assert.match(await help(), /OK Ouvrir/);
       assert.equal(await p.locator("[data-otvx-act]").count(), 0);

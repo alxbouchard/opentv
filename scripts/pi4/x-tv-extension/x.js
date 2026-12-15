@@ -226,8 +226,8 @@
     help.textContent = "";
     help.classList.toggle("otvx-via", hint === "via");
     (hint === "via" ? [["Aimer via X", ""], ["OK", "Ouvrir la page de X"], ["←", "Annuler"], ["→", "Suivant"]]
-      : hint ? [[hint, "Aimer via X"], ["OK", ACTION_HINTS[Number(mode.slice(4))]], ["←", "Revenir au post"]]
-      : mode.startsWith("act:") ? HELP_ACT.map((h) => h[0] === "OK" ? ["OK", ACTION_HINTS[Number(mode.slice(4))] || "Vérifier le bouton"] : h)
+      : mode.startsWith("act:") ? HELP_ACT.map((h) => hint && h[0] === "→" ? [hint, "Aimer via X"]
+        : h[0] === "OK" ? ["OK", ACTION_HINTS[Number(mode.slice(4))] || "Vérifier le bouton"] : h)
       : mode === "postv" ? HELP_POST_V : mode === "post" ? HELP_POST :
       mode.startsWith("m:") ? HELP_MUTE(mode.slice(2)) : HELP_SND(mode === "snd1"))
       .forEach((h, i) => {
