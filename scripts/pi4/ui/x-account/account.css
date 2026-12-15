@@ -1,21 +1,40 @@
-/* OpenTV Pi — écrans du compte de la tuile X (account.mjs) : non configuré, Connecter, QR, relié, confirmation.
-   Lisibles à 3 m (1920×1080), télécommande seule. Variables : styles.css du client X. */
-.otxa-panel { max-width: 1560px; margin: 96px auto 0; padding: 52px 72px; border-radius: 32px; background: var(--card);
-  border: 3px solid var(--line); font-size: 32px; line-height: 1.45; }
-.otxa-panel h1 { margin: 0 0 28px; font-size: 52px; }
-.otxa-panel p { margin: 0 0 20px; }
-.otxa-panel .otxa-howto { color: var(--text); }
-.otxa-panel .otxa-note { color: var(--muted); font-size: 28px; }
+/* OpenTV X account — same quiet frame as the feed; local QR stays pixel-exact.
+   Never resize the canvas: account.mjs supplies integer module dimensions. */
+.otxa-panel {
+  width: calc(100% - 144px); max-width: 1776px; max-height: calc(100vh - 192px);
+  margin: 56px auto 0; padding: 40px 48px; overflow: auto;
+  border: 2px solid var(--line); border-radius: 24px; background: var(--card);
+  font-size: 32px; line-height: 1.4; scrollbar-width: thin;
+}
+.otxa-panel h1 { margin: 0 0 24px; color: var(--text); font-size: 48px; line-height: 1.2; letter-spacing: -1px; }
+.otxa-panel p { margin: 0 0 20px; overflow-wrap: anywhere; }
+.otxa-panel .otxa-howto { max-width: 1440px; color: var(--text); font-size: 36px; }
+.otxa-panel .otxa-note { color: var(--muted); font-size: 27px; }
 .otxa-panel .otxa-reason { color: var(--warn); }
-.otxa-row { display: flex; gap: 28px; margin-top: 28px; }
-.otxa-btn { display: inline-block; padding: 18px 44px; border-radius: 18px; font: inherit; font-size: 34px; font-weight: 700;
-  background: #223040; color: var(--text); border: 4px solid transparent; outline: none; }
-.otxa-btn.is-focus { border-color: var(--focus); box-shadow: 0 0 0 6px rgba(79,176,255,.45); }
-.otxa-btn.otxa-danger.is-focus { background: #5a2020; }
-.otxa-btn:disabled { opacity: .6; }
-.otxa-qrwrap { display: flex; gap: 56px; align-items: center; }
-.otxa-qr { flex: none; border-radius: 12px; image-rendering: pixelated; }
-.otxa-steps { font-size: 34px; }
-.otxa-countdown { color: var(--warn); font-size: 30px; font-variant-numeric: tabular-nums; }
-.otxa-help { position: fixed; left: 0; right: 0; bottom: 0; padding: 22px 64px; background: #05070a; color: var(--muted);
-  font-size: 28px; }
+.otxa-row { display: flex; align-items: stretch; margin-top: 28px; }
+.otxa-row > * + * { margin-left: 20px; }
+.otxa-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 0; max-width: 640px; min-height: 84px; padding: 16px 32px;
+  border: 3px solid transparent; border-radius: 14px;
+  font: inherit; font-size: 30px; line-height: 1.2; font-weight: 600;
+  color: var(--text); background: #202d3b; text-align: center; overflow-wrap: anywhere;
+}
+.otxa-btn.is-focus { border-color: var(--focus); background: #31485c; box-shadow: 0 0 0 3px var(--bg); }
+.otxa-btn.otxa-danger.is-focus { background: #57303b; }
+.otxa-btn:disabled { color: var(--muted); background: #1b222c; }
+.otxa-qrwrap { display: flex; align-items: center; }
+.otxa-qr { display: block; flex: none; border-radius: 0; image-rendering: pixelated; }
+.otxa-steps { flex: 1; min-width: 0; margin-left: 64px; font-size: 32px; line-height: 1.35; }
+.otxa-steps p { margin-bottom: 28px; }
+.otxa-countdown { color: var(--warn); font-size: 28px; font-variant-numeric: tabular-nums; }
+[data-otx-account="pending"] .otxa-panel { margin-top: 32px; padding: 28px 40px; max-height: calc(100vh - 152px); }
+[data-otx-account="pending"] .otxa-panel h1 { margin-bottom: 16px; font-size: 44px; }
+[data-otx-account="pending"] .otxa-row { margin-top: 20px; }
+[data-otx-account="pending"] .otxa-btn { min-height: 76px; }
+.otxa-help {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 96px;
+  display: flex; align-items: center; padding: 12px 72px;
+  background: #101923; border-top: 1px solid var(--line);
+  color: var(--muted); font-size: 25px; line-height: 1.35;
+}
