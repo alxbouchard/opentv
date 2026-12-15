@@ -185,10 +185,23 @@ function count(img, rect, rgb, tol) {   // pixels de couleur rgb (±tol) dans re
       await pg.keyboard.press("ArrowRight"); await sleep(250);
       s.sel = await geo();
       await pg.keyboard.press("Enter");
-      await sleep(900);                              // message posé (150 ms) + rafraîchissement (250 ms) + glissement
+      // Synchroniser sur la page de test, jamais sur la réponse de l'extension : un mutant doit rester mesurable.
+      const hasPopup = pop !== "none" && pop !== "sr";
+      if (hasPopup) {
+        await pg.waitForFunction(() => {
+          const n = document.querySelector("#layers .pop");
+          if (!n) { return false; }
+          const tr = getComputedStyle(n).transform;
+          return tr === "none" || new DOMMatrix(tr).isIdentity;
+        }, null, { timeout: 2500 });
+      }
+      await sleep(500); // laisser passer un REFRESH_MS après stabilisation de la géométrie
       s.during = await snap();
-      if (pop === "noop") { await sleep(1000); s.during2 = await snap(); }   // > STATE_MS : « OK reçu, mais … » en haut
-      await sleep(pop === "noop" ? 2600 : 3600);     // message retiré à 4 s
+      if (pop === "noop") { await sleep(1300); s.during2 = await snap(); }  // > STATE_MS
+      if (hasPopup) {
+        await pg.waitForFunction(() => !document.querySelector("#layers .pop"), null, { timeout: 5000 });
+        await sleep(500); // la disparition, et non la touche, déclenche le rafraîchissement
+      } else { await sleep(4000); } // même fenêtre de contrôle sans message
       s.after = await snap();
       res[pop] = s;
     }
