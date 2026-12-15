@@ -18,14 +18,14 @@ import json
 import re
 import threading
 import urllib.parse
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from .transport import API_BASE, HttpRequest, HttpResponse, Transport, TransportError, url_allowed
 
-_ID = re.compile(r"^[0-9]{1,19}$")
-_VIDEO_HOSTS = frozenset({"video.twimg.com"})
+_ID = re.compile(r"[0-9]{1,19}\Z")
 
 KIND_LIKE = "like"
 KIND_BOOKMARK = "bookmark"
@@ -135,8 +135,11 @@ def _json(resp: HttpResponse):
 def _video_url(media: dict) -> Optional[str]:
     if not isinstance(media, dict) or media.get("type") not in ("video", "animated_gif"):
         return None
-    best, best_rate = None, -2
-    for v in media.get("variants") or []:
+    candidates = []
+    variants = media.get("variants")
+    if not isinstance(variants, list):
+        return None
+    for v in variants:
         if not isinstance(v, dict) or v.get("content_type") != "video/mp4":
             continue
         url = v.get("url")
@@ -146,13 +149,74 @@ def _video_url(media: dict) -> Optional[str]:
             u = urllib.parse.urlsplit(url)
         except ValueError:
             continue
-        if u.scheme != "https" or u.hostname not in _VIDEO_HOSTS or u.username or u.password:
+        if (any(ord(ch) <= 32 or ord(ch) == 127 for ch in url)
+                or u.scheme != "https" or u.netloc not in ("video.twimg.com", "video.twimg.com:443")
+                or not u.path.endswith(".mp4") or u.fragment or "#" in url):
             continue
         rate = v.get("bit_rate")
-        rate = rate if isinstance(rate, int) and not isinstance(rate, bool) else -1
-        if rate > best_rate:
-            best, best_rate = url, rate
-    return best
+        if isinstance(rate, int) and not isinstance(rate, bool) and rate >= 0:
+            candidates.append((rate, url))
+    bounded = [v for v in candidates if v[0] <= 3_000_000]
+    if bounded:
+        return max(bounded, key=lambda v: v[0])[1]
+    return min(candidates, key=lambda v: v[0])[1] if candidates else None
+
+
+def _photo_url(media: dict) -> Optional[str]:
+    if not isinstance(media, dict) or media.get("type") != "photo":
+        return None
+    url = media.get("url")
+    if not isinstance(url, str) or any(ord(ch) <= 32 or ord(ch) == 127 for ch in url):
+        return None
+    try:
+        u = urllib.parse.urlsplit(url)
+        pairs = urllib.parse.parse_qsl(u.query, keep_blank_values=True, strict_parsing=True) if u.query else []
+    except ValueError:
+        return None
+    path = re.fullmatch(r"/media/[A-Za-z0-9_-]+(?:\.(jpg|jpeg|png|webp))?", u.path)
+    if (u.scheme != "https" or u.netloc != "pbs.twimg.com" or "#" in url or not path
+            or len({k for k, _ in pairs}) != len(pairs)):
+        return None
+    query = dict(pairs)
+    if (set(query) - {"format", "name"}
+            or ("format" in query and query["format"] not in ("jpg", "jpeg", "png", "webp"))
+            or ("name" in query and query["name"] not in
+                ("thumb", "small", "medium", "large", "orig", "4096x4096"))
+            or (not path.group(1) and "format" not in query)
+            or (path.group(1) and "format" in query and path.group(1) != query["format"])):
+        return None
+    return url
+
+
+def _created_at(value: object) -> Optional[str]:
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z", value):
+        return None
+    try:
+        dt = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError:
+        return None
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _own_post(p: dict) -> bool:
+    """Missing references means none only because the timeline explicitly requests the field.
+
+    Never resolve a repost or infer a target from included/quoted posts.
+    """
+    refs = p.get("referenced_tweets", [])
+    if not isinstance(refs, list):
+        return False
+    seen = set()
+    for ref in refs:
+        if not isinstance(ref, dict):
+            return False
+        kind, target = ref.get("type"), ref.get("id")
+        if (kind not in ("quoted", "replied_to") or kind in seen
+                or not isinstance(target, str) or not _ID.fullmatch(target) or target == p["id"]):
+            return False
+        seen.add(kind)
+    return True
 
 
 class XOfficialProvider:
@@ -219,10 +283,10 @@ class XOfficialProvider:
         uid = self._user_id(cred)
         params = [
             ("max_results", str(self._cfg.feed_page_size)),
-            (self._cfg.fields_param, "author_id,attachments,text"),
+            (self._cfg.fields_param, "author_id,attachments,text,referenced_tweets,created_at"),
             ("expansions", "author_id,attachments.media_keys"),
             ("user.fields", "name,username"),
-            ("media.fields", "type,variants,preview_image_url"),
+            ("media.fields", "type,variants,preview_image_url,url"),
         ]
         try:
             resp = self._send(cred, "GET", f"/2/users/{uid}/timelines/reverse_chronological", params)
@@ -247,30 +311,42 @@ class XOfficialProvider:
         media = {m.get("media_key"): m for m in inc.get("media") or [] if isinstance(m, dict)}
 
         windows = {k: (self._read_state(cred, uid, k) if data else None) for k in KINDS}
+        counts = Counter(p["id"] for p in data if isinstance(p, dict) and isinstance(p.get("id"), str))
         out: List[Dict[str, object]] = []
         for p in data:
             if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not _ID.match(p["id"]):
                 continue
             pid = p["id"]
+            own = not j.get("errors") and counts[pid] == 1 and _own_post(p)
             u = users.get(p.get("author_id")) if isinstance(p.get("author_id"), str) else None
             author = None
             if isinstance(u, dict):
                 author = {k: (u.get(k) if isinstance(u.get(k), str) else None) for k in ("id", "username", "name")}
             video = None
+            photo = None
             att = p.get("attachments") if isinstance(p.get("attachments"), dict) else {}
-            for key in att.get("media_keys") or []:
-                video = _video_url(media.get(key)) if isinstance(key, str) else None
-                if video:
-                    break
+            for key in (att.get("media_keys") or []) if own else []:
+                if not isinstance(key, str):
+                    continue
+                if video is None:
+                    video = _video_url(media.get(key))
+                if photo is None:
+                    photo = _photo_url(media.get(key))
             out.append({
                 "id": pid,
                 "author": author,
                 "text": p.get("text") if isinstance(p.get("text"), str) else None,
-                "liked": windows[KIND_LIKE].state(pid) if windows[KIND_LIKE] else None,
-                "bookmarked": windows[KIND_BOOKMARK].state(pid) if windows[KIND_BOOKMARK] else None,
+                "liked": windows[KIND_LIKE].state(pid) if own and windows[KIND_LIKE] else None,
+                "bookmarked": windows[KIND_BOOKMARK].state(pid) if own and windows[KIND_BOOKMARK] else None,
                 "videoUrl": video,
+                "photoUrl": photo,
+                "createdAt": _created_at(p.get("created_at")) if own else None,
+                "likeTarget": pid if own else None,
             })
-            self._remember(pid)
+            if own:
+                self._remember(pid)
+            else:
+                self._known_posts.pop(pid, None)
         return out
 
     # ------------------------------------------------------------------ action

@@ -83,11 +83,12 @@ class Feed(unittest.TestCase):
         items = p.feed()
         self.assertEqual([i["id"] for i in items], [P1, P2, P3, P4])
         for i in items:
-            self.assertEqual(set(i), {"id", "author", "text", "liked", "bookmarked", "videoUrl"})
+            self.assertEqual(set(i), {"id", "author", "text", "liked", "bookmarked", "videoUrl",
+                                      "photoUrl", "createdAt", "likeTarget"})
         a = {i["id"]: i for i in items}
         self.assertEqual(a[P1]["author"], {"id": "2000000000000000001", "username": "nasa", "name": "NASA"})
         self.assertEqual(a[P1]["text"], "Lancement")
-        # mp4 https video.twimg.com au plus haut débit ; m3u8, http et hôte étranger rejetés
+        # mp4 https video.twimg.com au meilleur débit borné ; m3u8, http et hôte étranger rejetés
         self.assertEqual(a[P1]["videoUrl"], "https://video.twimg.com/hi.mp4")
         self.assertIsNone(a[P2]["videoUrl"])
         self.assertEqual(a[P3]["videoUrl"], "https://video.twimg.com/g.mp4")
