@@ -517,6 +517,114 @@ test("pagehide (playOnSelect) : chaque vidéo déclarée coupée et en pause, ri
   assert.equal(plays(env).length, 1);
 });
 
+test("sélection tardive : l'ancienne vidéo qui démarre après B est immédiatement remise en pause", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  const b = new env.Video("B", { paused: true });
+  let finish;
+  a.play = () => new Promise((resolve) => { finish = () => { a.startPlaying(); resolve(); }; });
+  media.register("a", a);
+  media.register("b", b);
+  media.select("a");
+  media.select("b");
+  finish();
+  await tick();
+  env.flush(200);
+  assert.deepEqual([a.paused, a.muted, b.paused, b.muted], [true, true, false, false]);
+  assert.equal(media.state().selected, "b");
+  a.startPlaying(); // événement retardé indépendant de la promesse
+  env.flush();
+  assert.equal(a.paused, true);
+});
+
+for (const mode of ["hidden", "blocked", "blur", "pagehide", "exit", "off"]) {
+  test(`suspension ${mode} : pause, mute et rejet tardif sans altérer la sélection`, async () => {
+    const { env, media, logs } = setupPlay({ activated: true });
+    const a = new env.Video("A", { paused: true });
+    let reject;
+    const real = a.play.bind(a);
+    a.play = () => { real(); return new Promise((_, r) => { reject = r; }); };
+    const off = media.register("a", a);
+    media.select("a");
+    if (mode === "hidden") { env.setHidden(true); }
+    if (mode === "blocked") { media.setBlocked(true); }
+    if (mode === "blur") { env.win._fire({ type: "blur", target: env.win }); }
+    if (mode === "pagehide") { env.pagehide(); }
+    if (mode === "exit") { media.exit(); }
+    if (mode === "off") { off(); }
+    assert.deepEqual([a.paused, a.muted], [true, true]);
+    const before = media.state();
+    reject(Object.assign(new Error("late"), { name: "NotAllowedError" }));
+    await tick();
+    assert.deepEqual(media.state(), before);
+    assert.equal(logs.some((e) => e.event === "media_play_refused"), false);
+    if (mode === "hidden") { env.setHidden(false); }
+    if (mode === "blocked") { media.setBlocked(false); }
+    if (mode === "blur") { env.win._fire({ type: "focus", target: env.win }); }
+    if (mode === "pagehide") { env.win._fire({ type: "pageshow", target: env.win }); }
+    media.refresh();
+    env.gesture();
+    env.flush(500);
+    assert.equal(a.paused, true, "retour et rendu ne relancent jamais la vidéo");
+    assert.equal(plays(env).length, 1);
+  });
+}
+
+test("retour visible : une résolution antérieure au masquage ne redémarre pas le lecteur", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  let finish;
+  a.play = () => new Promise((resolve) => { finish = () => { a.startPlaying(); resolve(); }; });
+  media.register("a", a);
+  media.select("a");
+  env.setHidden(true);
+  env.setHidden(false);
+  env.flush(100);
+  finish();
+  await tick();
+  env.flush(200);
+  assert.deepEqual([a.paused, a.muted], [true, true]);
+});
+
+test("pause manuelle : un rejet tardif ne devient pas un refus à réessayer", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  let reject;
+  const real = a.play.bind(a);
+  a.play = () => { real(); return new Promise((_, r) => { reject = r; }); };
+  media.register("a", a);
+  media.select("a");
+  a.pause();
+  env.flush(200);
+  reject(new Error("aborted by pause"));
+  await tick();
+  assert.notEqual(media.state().why, "play-refused");
+  env.gesture();
+  env.flush(200);
+  assert.equal(plays(env).length, 1);
+});
+
+test("fenêtre DOM : sourdine explicite conservée après off puis nouveau lecteur", async () => {
+  const { env, media } = setupPlay({ activated: true });
+  const a = new env.Video("A", { paused: true });
+  const b = new env.Video("B", { paused: true });
+  const off = media.register("a", a);
+  media.register("b", b);
+  media.select("a");
+  a.externalMute(true); // retrait avant livraison de volumechange
+  off();
+  media.select("b");
+  const replacement = new env.Video("A2", { paused: true });
+  media.register("a", replacement);
+  media.select("a");
+  env.flush(200);
+  await tick();
+  assert.deepEqual([a.paused, a.muted, replacement.paused, replacement.muted], [true, true, false, true]);
+  assert.equal(media.state().override, true);
+  media.toggleSound();
+  assert.equal(replacement.muted, false);
+});
+
 test("source : aucune écriture de volume, autoplay, permission ni réglage global ; un seul play(), dans start()", async () => {
   const fs = await import("node:fs");
   const code = fs.readFileSync(MOD, "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");

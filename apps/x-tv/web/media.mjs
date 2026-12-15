@@ -31,7 +31,12 @@
  *    vidéo reste en pause et muette, `why = "play-refused"`, et UN nouvel essai a lieu au premier geste réel
  *    (keyup/pointerup de confiance) si la sélection n'a pas changé. Un `play()` interrompu par une sélection plus
  *    récente n'est pas un refus.
- *  - pagehide : en plus de couper, met en pause chaque vidéo déclarée.
+ *  - Masquage du document, perte de focus, détail bloquant, pagehide, off() et sortie : coupe ET met en pause.
+ *    Le retour visible/focus ne relance pas ; la prochaine sélection différente autorise un nouveau départ.
+ *    pagehide reste bloquant jusqu'à pageshow, même si visibilityState est encore « visible ».
+ *  - Résolutions/rejets tardifs : aucun ancien essai ne peut rétablir la lecture ni modifier le refus courant.
+ *    Un nouveau départ autorisé du même élément reste protégé contre les anciennes promesses.
+ *  - off() conserve la sourdine volontaire par post (jusqu'à 500 posts), y compris avec un nouveau lecteur au retour.
  *
  * Interface pour l'UI :
  *   const media = createMediaController({ window, document, onChange, log, playOnSelect });
@@ -94,8 +99,11 @@ export function createMediaController(opts = {}) {
   const overrides = new Set();       // postIds rendus muets à la main (borné, ordre d'insertion)
   const managed = new Set();         // vidéos dont CE module a activé le son
   const policyPaused = new WeakSet(); // vidéos mises en pause par Chromium à l'activation du son (jusqu'au geste)
+  const starts = new WeakMap();      // dernière génération autorisée pour chaque élément
   let selected = null;
   let blocked = false;
+  let pageHidden = false;
+  let unfocused = false;
   let exited = false;
   let cur = null;                    // { el, post, on } : cible suivie ; on = son vu actif pendant le suivi
   let lastWhy = "no-selection";
@@ -126,7 +134,7 @@ export function createMediaController(opts = {}) {
   }
 
   function facts() {
-    const f = { exited, blocked, hidden: doc.visibilityState !== "visible", selected, own: 0, quoted: 0,
+    const f = { exited, blocked, hidden: doc.visibilityState !== "visible" || (playOnSelect && (pageHidden || unfocused)), selected, own: 0, quoted: 0,
                 video: null, visible: 0, tracked: false, muted: true, paused: true, override: false,
                 policyPaused: false, foreign: false,
                 activated: !!(nav && nav.userActivation && nav.userActivation.hasBeenActive) };
@@ -183,6 +191,11 @@ export function createMediaController(opts = {}) {
     if (exited) { return; }
     let f = facts();
     let d = decide(f);
+    if (playOnSelect) {
+      if (f.hidden || f.blocked) { cancelStart(); }
+      silenceAll(d.track ? f.video : null, "gate");
+      f = facts(); d = decide(f);
+    }
     let cut = false;
     if (cur && (!d.track || cur.el !== f.video || cur.post !== selected)) { release(d.why); cut = true; }
     // vidéos rendues audibles par ce module qui sonnent encore hors de la cible (re-déclarées, recyclées) : coupées
@@ -233,10 +246,17 @@ export function createMediaController(opts = {}) {
       if (!el.paused) { try { el.pause(); } catch (e) { /* élément détaché */ } emit("media_pause", { post: reg.get(el).post, why }); }
     }
   }
-  // playOnSelect : unique démarrage de la vidéo propre du post sélectionné (appelé par evaluate, une fois par sélection)
+  // Invalide aussi les promesses encore en vol, sans inventer un refus de Chromium.
+  function cancelStart() {
+    selSeq += 1;
+    owed = null;
+    refused = null;
+  }
+  // playOnSelect : unique démarrage de la vidéo propre du post sélectionné (une fois par sélection).
   function start(v, post) {
     owed = null;
     const seq = selSeq;
+    starts.set(v, seq);
     silenceAll(v, "exclusive");
     if (!cur || cur.el !== v) { release("start"); cur = { el: v, post, on: !v.muted }; }
     const sound = !overrides.has(post);
@@ -247,9 +267,18 @@ export function createMediaController(opts = {}) {
     emit("media_start", { post });
     let p;
     try { p = v.play(); } catch (e) { p = Promise.reject(e); }
-    Promise.resolve(p).then(() => { notify(); }, (e) => {
+    Promise.resolve(p).then(() => {
+      // Une résolution tardive n'autorise jamais l'ancien lecteur à reprendre.
+      const f = facts();
+      if (exited || f.video !== v || !decide(f).track || !reg.has(v) || starts.get(v) !== selSeq) {
+        if (cur && cur.el === v) { cur.on = false; }
+        setMuted(v, true);
+        if (!v.paused) { try { v.pause(); } catch (e) { /* élément détaché */ } }
+      }
+      notify();
+    }, (e) => {
       // interrompu par une sélection plus récente, une pause ou une sortie : ce n'est pas un refus
-      if (exited || seq !== selSeq || selected !== post) { return; }
+      if (exited || seq !== selSeq || selected !== post || reg.get(v)?.post !== post || !cur || cur.el !== v) { return; }
       if (cur && cur.el === v) { cur.on = false; }
       setMuted(v, true);
       managed.delete(v);
@@ -270,6 +299,15 @@ export function createMediaController(opts = {}) {
     }
     schedule();
   }
+  function onMedia(e) {
+    if (playOnSelect && reg.has(e.target)) {
+      // Lire l'état actuel, pas seulement le type d'un événement éventuellement obsolète.
+      if (e.type === "pause" && e.target.paused && cur && cur.el === e.target) { cancelStart(); }
+      const f = facts();
+      silenceAll(decide(f).track ? f.video : null, "media-event");
+    }
+    schedule();
+  }
   function onGesture(e) {
     if (!e.isTrusted) { return; }
     for (const el of reg.keys()) { policyPaused.delete(el); }
@@ -279,6 +317,7 @@ export function createMediaController(opts = {}) {
   }
   function onVisibility() { if (doc.visibilityState !== "visible") { evaluate(); } else { schedule(); } }
   function onPageHide() {
+    if (playOnSelect) { pageHidden = true; cancelStart(); }
     if (timer) { win.clearTimeout(timer); timer = 0; }
     release("pagehide");
     for (const o of Array.from(managed)) { setMuted(o, true); managed.delete(o); }
@@ -289,14 +328,16 @@ export function createMediaController(opts = {}) {
 
   const listeners = [
     [doc, "volumechange", onVolume, true],
-    ...MEDIA_EVENTS.map((t) => [doc, t, schedule, true]),
+    ...MEDIA_EVENTS.map((t) => [doc, t, onMedia, true]),
     [win, "keyup", onGesture, true],
     [win, "pointerup", onGesture, true],
     [win, "scroll", schedule, { capture: true, passive: true }],
     [win, "resize", schedule, false],
     [doc, "visibilitychange", onVisibility, false],
     [win, "pagehide", onPageHide, true],
-    [win, "pageshow", schedule, true],
+    [win, "pageshow", () => { pageHidden = false; schedule(); }, true],
+    [win, "blur", () => { if (playOnSelect) { unfocused = true; evaluate(); } }, true],
+    [win, "focus", () => { unfocused = false; schedule(); }, true],
   ];
   for (const [t, n, fn, o] of listeners) { t.addEventListener(n, fn, o); }
 
@@ -313,6 +354,11 @@ export function createMediaController(opts = {}) {
         if (!m || m.post !== post || m.role !== role) { return; }
         if (cur && cur.el === el) { release("unregistered"); }
         if (managed.has(el)) { setMuted(el, true); managed.delete(el); }
+        if (playOnSelect) {
+          if (post === selected) { cancelStart(); }
+          setMuted(el, true);
+          try { el.pause(); } catch (e) { /* élément détaché */ }
+        }
         reg.delete(el);
         schedule();
       };
@@ -359,6 +405,7 @@ export function createMediaController(opts = {}) {
       if (cur) { els.add(cur.el); }
       for (const el of els) {
         if (!el.muted) { setMuted(el, true); muted += 1; }
+        if (playOnSelect && !handoff) { try { el.pause(); } catch (e) { /* déjà arrêtée */ } }
         if (handoff) {
           // décharge le lecteur : Chromium ferme alors le flux audio (le périphérique reste tenu par son délai propre)
           try { el.pause(); } catch (e) { /* déjà arrêtée */ }
