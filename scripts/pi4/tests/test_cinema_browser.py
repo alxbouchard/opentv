@@ -152,7 +152,8 @@ class CinemaBrowser(unittest.TestCase):
             key('ArrowDown')
             self.assertEqual(pg.inner_text('#htitle'), 'X')
             self.assertEqual(pg.locator('#hero .score').count(), 0)
-            self.assertEqual(pg.locator('.row.current .card').count(), 3)
+            self.assertEqual(pg.locator('.row.current .card .t').all_inner_texts(),
+                             ['X', 'X · Compte', 'X · Essai', 'Tableau de bord'])
             self.assertFalse(pg.locator('#app').get_attribute('data-cinema'))
             key('ArrowUp')
             key('ArrowUp')

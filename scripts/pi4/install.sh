@@ -184,7 +184,7 @@ add "$HERE/system/opentv-initramfs.sh" /opt/opentv/lib/opentv-initramfs.sh 644
 for t in opentv.plymouth opentv.script opentv.png opentv-mask.png; do
   add "$HERE/system/plymouth/$t" "/usr/share/plymouth/themes/opentv/$t" 644
 done
-for u in tv.html tv.js keys.js canvas.js tv.css cinema.js cinema.css setup.css setup.js remote.css remote.js muse.js fallback.html xphone.js; do add "$HERE/ui/$u" "/opt/opentv/share/ui/$u" 644; done
+for u in tv.html tv.js keys.js canvas.js tv.css cinema.js cinema.css dashboard.js dashboard.css setup.css setup.js remote.css remote.js muse.js fallback.html xphone.js; do add "$HERE/ui/$u" "/opt/opentv/share/ui/$u" 644; done
 add "$REPO/native/app/qrcode.js" /opt/opentv/share/ui/qrcode.js 644                  # réutilisé tel quel
 # « X · Essai » (OPENTV_X_TRIAL, défaut 0 : route 404, aucune tuile) : hôte trial + modules du nouveau client X tels quels
 for u in index.html trial.mjs; do add "$HERE/ui/x-trial/$u" "/opt/opentv/share/ui/x-trial/$u" 644; done

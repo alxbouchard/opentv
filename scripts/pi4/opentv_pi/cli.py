@@ -870,10 +870,24 @@ def cmd_x_account(a):
     return _out(rep, code)
 
 
+def cmd_dashboard(a):
+    import pwd
+    from . import dashboard
+    try:
+        if os.geteuid() == 0 or pwd.getpwuid(os.geteuid()).pw_name != "opentv":
+            return _out({"ok": False, "error": "user_opentv_required"}, 2)
+        cfg = config.Config.load(a.env)
+        dashboard.publish(cfg.state_dir, sys.stdin.buffer.read(dashboard.CAP+1))
+    except (OSError, KeyError, ValueError):
+        return _out({"ok": False, "error": "dashboard_rejected"}, 2)
+    return _out({"ok": True})
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="opentv-pi", description="OpenTV Raspberry Pi 4 (%s)" % VERSION)
     p.add_argument("--env", default=config.ENV_FILE, help="fichier env (lu, jamais exécuté)")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("dashboard-publish", help="projection publique TV sur stdin, sous l’utilisateur opentv")
     sub.add_parser("serve", help="service principal (systemd)")
     pf = sub.add_parser("preflight", help="vérifie Pi 4 / Bookworm arm64 / KMS / DRM / NetworkManager / Cage / Chromium")
     pf.add_argument("--root", default="/")
@@ -1003,7 +1017,7 @@ def main(argv):
     a = build_parser().parse_args(argv)
     if a.cmd == "agent" and a.action in ("issue", "revoke") and not a.id:
         return _out({"ok": False, "error": "id_required"}, 2)
-    return {"serve": cmd_serve, "player-daemon": cmd_player_daemon, "player-keys": cmd_player_keys,
+    return {"dashboard-publish": cmd_dashboard, "serve": cmd_serve, "player-daemon": cmd_player_daemon, "player-keys": cmd_player_keys,
             "x-escape-helper": cmd_x_escape_helper, "x-escape-action": cmd_x_escape_action, "x-probe": cmd_x_probe,
             "poweroff-action": cmd_poweroff_action,
             "playback": cmd_playback, "preflight": cmd_preflight, "health": cmd_health, "net-helper": cmd_net_helper,

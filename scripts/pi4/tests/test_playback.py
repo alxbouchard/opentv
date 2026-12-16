@@ -241,7 +241,8 @@ ITEM = {"site_id": "101", "detail_path": "b/tok/101", "title": "Film"}
 # manifeste SHA-256 aux chemins ABSOLUS de ces copies
 DELIVERY = [("opentv_pi/%s" % n, "opt/opentv/lib/opentv_pi/%s" % n)
             for n in sorted(os.listdir(os.path.join(PI4, "opentv_pi"))) if n.endswith(".py")] + \
-    [("ui/%s" % n, "opt/opentv/share/ui/%s" % n) for n in ("tv.html", "tv.js", "keys.js", "canvas.js", "tv.css", "cinema.js", "cinema.css")] + \
+    [("ui/%s" % n, "opt/opentv/share/ui/%s" % n) for n in ("tv.html", "tv.js", "keys.js", "canvas.js", "tv.css", "cinema.js", "cinema.css",
+                                                            "dashboard.js", "dashboard.css")] + \
     [("systemd/%s" % n, "etc/systemd/system/%s" % n)
      for n in ("opentv.service", "opentv-kiosk.service", "opentv-player.service", "opentv-player-keys.service")] + \
     [("system/chromium-policy-opentv-player.json", "opt/opentv/share/chromium-player-policy/opentv-player.json"),

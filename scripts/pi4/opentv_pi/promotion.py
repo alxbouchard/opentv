@@ -79,6 +79,7 @@ REQUIRED = ("opentv_pi/assist.py", "opentv_pi/cdp.py", "opentv_pi/evkeys.py", "o
             # OpenTV Canvas : canvas.js est chargé par tv.html et fige/coupe l'ambiance pendant le chargement, la lecture
             # et le retour ; ses modules (routes TV, occupation, aperçu d'agent, magasin) partagent les portes de
             # l'interface avec « Regarder » — une livraison Canvas incomplète n'est jamais promue.
+            "ui/dashboard.js", "ui/dashboard.css", "opentv_pi/dashboard.py",
             "ui/cinema.js", "ui/cinema.css", "opentv_pi/cinema.py", "opentv_pi/cinema_meta.py",
             "ui/canvas.js", "opentv_pi/canvas.py", "opentv_pi/canvas_schema.py", "opentv_pi/canvas_storage.py",
             "opentv_pi/canvas_activity.py", "opentv_pi/canvas_roles.py", "opentv_pi/canvas_tv.py",

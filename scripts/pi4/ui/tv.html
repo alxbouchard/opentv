@@ -9,6 +9,7 @@
 <title>OpenTV</title>
 <link rel="stylesheet" href="/static/tv.css">
 <link rel="stylesheet" href="/static/cinema.css">
+<link rel="stylesheet" href="/static/dashboard.css">
 </head>
 <body>
 <div id="app">
@@ -84,6 +85,27 @@
     </aside>
   </section>
 
+  <section id="dashboard" aria-label="Tableau de bord" hidden>
+    <div id="dbContent">
+      <div class="db-brand">Open<span>TV</span><span class="db-name">Tableau de bord</span></div>
+      <div id="dbMain">
+        <div class="db-clock"><time id="dbTime"></time><div id="dbDate"></div></div>
+        <div id="dbPeople"></div>
+        <div class="db-agenda">
+          <div class="db-label" id="dbLabel"></div>
+          <div id="dbNow"></div><div id="dbSub"></div>
+          <div class="db-label db-next" id="dbNext"></div>
+          <div id="dbEvents"></div><div id="dbWeek"></div>
+        </div>
+      </div>
+      <div id="dbTalk" hidden>
+        <div id="dbSpeaker"></div>
+        <div class="db-speech"><div class="db-label">Message pour le salon</div><div id="dbText"></div></div>
+      </div>
+      <div id="dbHelp"></div>
+    </div>
+  </section>
+
   <div id="panel" class="panel" hidden>
     <p id="pkicker" class="kicker"></p>
     <h2 id="ptitle"></h2>
@@ -131,6 +153,7 @@
 <script src="/static/keys.js"></script>
 <script src="/static/canvas.js"></script>
 <script src="/static/cinema.js"></script>
+<script src="/static/dashboard.js"></script>
 <script src="/static/tv.js"></script>
 </body>
 </html>

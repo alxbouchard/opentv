@@ -107,6 +107,7 @@
   // Sans « Oui » en vol, elle est refusée tout de suite (chemin sûr « Non », annulation bornée) ; avec un « Oui » en
   // vol, ses touches restent bloquées (sheetKey) jusqu'à la réponse ou l'échéance CV_ROUTE_MS.
   function showOffline(text) {
+    dbClose();
     if (pw) { return; }   // arrêt demandé : le service s'arrête aussi, l'écran d'arrêt reste (jamais « Reconnexion… »)
     $("offline").textContent = text; $("offline").hidden = false;
     if (cvSheet && !cvSheet.busy) { sheetChoose("no", "offline"); }
@@ -233,6 +234,61 @@
   // rangée/colonne), avec repli sur la même rangée si le film a disparu.
   var FY_REFRESH_MS = 60000;
   var CIN = window.OpenTVCinema || null;
+  var DB = window.OpenTVDashboard || null, DB_IDLE = 180000;
+  var BOARD = { id: "app:dashboard", app: "dashboard", kind: "app", title: "Tableau de bord" };
+  var dbIdle = null, dbSent = 0, dbDeadline = null, dbHeld = null;
+  var dbWake = null;
+  // Un adaptateur CEC peut émettre deux paires complètes, sans repeat ; le téléphone peut livrer une rafale.
+  function dbEcho(kind, a) {
+    if (!dbWake) { return false; }
+    if (dbWake.a !== a || dbWake.kind !== kind || mono() >= dbWake.until) { dbWake = null; return false; }
+    dbWake.until = mono() + 600;
+    return true;
+  }
+  function dbActive() { return !!(DB && DB.active()); }
+  function dbReset() { dbIdle = mono(); }
+  function dbClose() {
+    dbReset();
+    if (!dbActive()) { return; }
+    clearTimeout(dbDeadline);
+    DB.close();
+    if (!fyBusy()) { flushPending(); }
+  }
+  function dbReady() {
+    var s = state, c = s && s.canvas, m = s && s.assistants && s.assistants.manage;
+    return !!(DB && s && s.dashboard && s.configured && !s.setup.active && !fails && !offlineShown() &&
+      !document.hidden && document.hasFocus() && !$("home").hidden && !appOpening && !actBusy &&
+      !play && s.playback && s.playback.state === "idle" && !panel && !pw && !cvGate && !cvSheet && !reloadTimer &&
+      !(s.actions && s.actions.pending && s.actions.pending.length) && !(s.muse && s.muse.active) &&
+      !(m && m.active) && !(c && (c.preview || c.sheet)) &&
+      !(s.power && (s.power.state === "requested" || s.power.state === "accepted")));
+  }
+  function dbShow(kind) {
+    if (!dbReady() || mono()-dbSent >= 8000) { dbClose(); return; }
+    var films = fy && fy.cinema && fy.cinema.films;
+    var data = { board: state.dashboard, connected: connectedAgents(state), message: state.message,
+                 count: films ? Object.keys(films).length : 0, sent: dbSent };
+    if (dbActive()) { DB.update(data); } else { DB.open(kind, data); }
+    clearTimeout(dbDeadline);
+    dbDeadline = setTimeout(dbClose, 8000);   // service muet : aucune projection persistante
+  }
+  function dbTick(sent) {   // seulement à réception d’un état du service ; jamais depuis un timer seul
+    dbSent = sent;
+    if (!dbReady() || mono()-dbSent >= 8000) { dbClose(); dbIdle = null; return; }
+    if (dbIdle === null) { dbReset(); }
+    if (dbActive() || mono()-dbIdle >= DB_IDLE) { dbShow("auto"); }
+  }
+  function dbInput(kind, a) {
+    dbReset();
+    if (!dbActive()) { return false; }
+    lastHumanAt = Date.now();
+    humanEvent(kind);
+    if (!DB.consume(a)) {
+      if ($("app").dataset.dashboard === "auto" && a) { dbWake = {kind: kind, a: a, until: mono() + 600}; }
+      dbClose();
+    }
+    return true;
+  }
   var ROWS = [], grid = [], heroId = null, fySig = null, fyPending = null;
   function loadForYou(force) {
     if (!force && fy && Date.now() - fyAt < FY_REFRESH_MS) { return; }
@@ -240,7 +296,7 @@
     api("GET", "/api/tv/foryou").then(offerForYou).catch(function (e) { fyAt = 0; onApiError(e); });
   }
   function sigOf(d) { try { return JSON.stringify(d); } catch (e) { return null; } }
-  function fyBusy() { return !!(play || panel || cvSheet); }   // fiche, feuille Canvas ou lecture : rangées gelées
+  function fyBusy() { return !!(play || panel || cvSheet || dbActive()); }   // fiche, feuille Canvas ou lecture : rangées gelées
   function offerForYou(d) {
     var sig = sigOf(d);
     if (fy && sig !== null && sig === fySig) { fyPending = null; return; }   // inchangé : aucun nouveau rendu
@@ -282,6 +338,7 @@
     return h;
   }
   function artFor(it) {   // visuel dessiné (aucune ressource) : jamais un bloc sombre « en chargement »
+    if (it === BOARD) { return DB.tile(); }
     if (isApp(it)) {   // application : tuile noire à la marque, jamais une affiche
       var ap = el("div", "art app");
       ap.appendChild(el("span", "letter", it.mark || it.title));
@@ -338,6 +395,7 @@
     ((state && state.apps) || []).forEach(function (a) {
       if (a && typeof a.id === "string" && APPS.hasOwnProperty(a.id)) { items.push(APPS[a.id]); }
     });
+    if (DB && state && state.dashboard) { items.push(BOARD); }
     return films.length && items.length ? { id: "apps", kind: "apps", title: "Applications", items: items } : null;
   }
   function rowsData() {
@@ -345,7 +403,7 @@
     ((fy && fy.rows) || []).forEach(function (r) { if (r && r.items && r.items.length) { out.push(r); } });
     out = orderRows(out);
     var apps = appsRow(out);
-    if (apps) { out.unshift(apps); }
+    if (apps) { if (apps.items[0] === BOARD) { out.push(apps); } else { out.unshift(apps); } }
     return CIN && fy && fy.cinema ? CIN.compose(fy.cinema, out) : out;
   }
   function renderEmpty(box) {
@@ -533,7 +591,13 @@
       CIN.show(film, r, canWatch(), ROWS[2] && ROWS[2].kind === "apps");
       if (film) { kickerRest = null; addScores($("hkicker"), film); return; }
     }
-    if (isApp(it) && it.app === "xtrial") {   // essai : démo fictive, distincte de la tuile X réelle
+    if (it === BOARD) {
+      setKicker(r.title);
+      $("htitle").textContent = it.title;
+      $("htitle").className = "htitle";
+      $("hmeta").textContent = "Ta journée et les messages de Muse et Hermit";
+      $("hdesc").textContent = "OK ouvre le tableau de bord. Il apparaît aussi après trois minutes d’inactivité sur l’accueil.";
+    } else if (isApp(it) && it.app === "xtrial") {   // essai : démo fictive, distincte de la tuile X réelle
       setKicker(r.title);
       $("htitle").textContent = it.title;
       $("htitle").className = "htitle";
@@ -1565,12 +1629,13 @@
     return true;
   }
   function remoteKey(a) {   // téléphone appairé : même règle, événement « remote » (le service ne le voit pas)
+    if (dbEcho("remote", a) || dbInput("remote", a)) { return; }
     if (pw) { powerKey(a); return; }
     if (offlineShown()) { lastHumanAt = Date.now(); return; }   // voile « Reconnexion… » : rien d'invisible
     if (cvSheet) { lastHumanAt = Date.now(); sheetKey(a); return; }
     // X TV Mode : sur x.com, la boucle téléphone de /tv n'existe plus (ni Retour ni Accueil depuis le téléphone).
     // Ouvrir une application exige donc la télécommande de la télé (CEC) ou le clavier : refusé, rien ne bouge.
-    if (a === "ok" && !panel && !play && isApp(current())) {
+    if (a === "ok" && !panel && !play && isApp(current()) && current() !== BOARD) {
       lastHumanAt = Date.now();
       toast(MSG_APP_PHONE);
       return;
@@ -1900,7 +1965,8 @@
     else if (a === "left") { focus.cols[focus.row] = Math.max(0, col() - 1); }
     else if (a === "ok") {
       var it = current();
-      if (isApp(it)) { openApp(it); } else if (it) { openItem(it, ROWS[focus.row]); }
+      if (it === BOARD) { dbShow("manual"); }
+      else if (isApp(it)) { openApp(it); } else if (it) { openItem(it, ROWS[focus.row]); }
       return true;
     }
     else if (a === "home") { goStart(); return true; }   // jamais quitter /tv : retour au début
@@ -1912,6 +1978,13 @@
   }
   document.addEventListener("keydown", function (e) {
     var a = KEYS.normalize(e);
+    dbReset();
+    if (dbEcho("key", a) || (dbHeld !== null && e.repeat && e.code === dbHeld)) { e.preventDefault(); return; }
+    if (dbActive()) {
+      dbHeld = e.code;
+      if (!e.repeat) { dbInput("key", a); }
+      e.preventDefault(); return;
+    }
     // navigation du navigateur (Retour, Accueil…) : toujours empêchée, configuration comprise — le kiosque reste sur /tv
     if (KEYS.isBrowserNav(e) || a === "back" || a === "home") { e.preventDefault(); }
     if (!a) { return; }
@@ -1929,8 +2002,15 @@
     if (e.repeat && (a === "ok" || a === "back" || a === "home")) { e.preventDefault(); return; }   // pas de rafale
     if (humanKey("key", a, !!e.repeat)) { e.preventDefault(); }
   });
+  document.addEventListener("keyup", function (e) { if (e.code === dbHeld) { dbHeld = null; } });
+  window.addEventListener("pagehide", dbClose);
+  window.addEventListener("pageshow", dbClose);
+  window.addEventListener("blur", dbClose);
+  window.addEventListener("focus", dbReset);
   // boutons « précédent/suivant » d'une télécommande souris (air mouse) : jamais d'historique ; précédent = Retour
   document.addEventListener("mouseup", function (e) {
+    var action = e.button === 3 ? "back" : "pointer";
+    if (dbEcho("pointer", action) || dbInput("pointer", action)) { e.preventDefault(); return; }
     if (e.button === 3 || e.button === 4) {
       e.preventDefault();
       if (offlineShown() || pw) { return; }   // voile hors-ligne : rien d'invisible
@@ -1946,6 +2026,7 @@
     var wasSetup = !!(state && state.setup.active), wasAvailable = canWatch();
     if (!fresh && state) { s.canvas = state.canvas; }
     state = s;
+    if (dbActive() && !dbReady()) { dbClose(); }
     if (wasSetup && !s.setup.active) {   // succès confirmé sur la TV, sans terminal ni jargon
       // succès partiel (Wi-Fi/nom appliqués, assistants non enregistrés) : jamais un « tout est prêt » à tort
       var agentsNote = s.setup.agents_saved === false && s.setup.agents_message;
@@ -2030,10 +2111,11 @@
     resumePlay(s.playback);
   }
   function poll() {
-    var gen = humanGen;   // feuille Canvas : seulement d'un état demandé APRÈS le dernier geste humain
-    readState().then(function (r) { fails = 0; $("offline").hidden = true; render(r.s, gen, r.fresh); })
+    var gen = humanGen, sent = mono();   // feuille Canvas : seulement d'un état demandé APRÈS le dernier geste humain
+    readState().then(function (r) { fails = 0; $("offline").hidden = true; render(r.s, gen, r.fresh); dbTick(sent); })
       .catch(function (e) {
         if (onApiError(e)) { return; }
+        dbClose(); dbIdle = null;
         fails += 1;
         if (fails >= 2 && !reloadTimer) { showOffline(MSG_OFFLINE); }
       })
@@ -2044,6 +2126,7 @@
     document.documentElement.setAttribute("data-reloads", st ? String(recentReloads(st).length) : "na");
   })();
   document.addEventListener("visibilitychange", function () {   // page cachée : occupation déclarée, feuille retirée
+    dbClose();
     if (document.hidden && cvSheet && !cvSheet.busy) { sheetChoose("no", "timeout"); }
     cvPaint();
   });

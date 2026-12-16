@@ -1,5 +1,31 @@
 # OpenTV Raspberry Pi 4 — prototype (« Pi neuve → HDMI → QR → config → OpenTV → agent »)
 
+**0.10.0 — Tableau de bord et écran de veille.** Sur l’accueil configuré, la tuile **Tableau de bord**
+ouvre l’heure, la date, la semaine, Muse et Hermit sur le fond OpenTV. Un message destiné à la TV via
+`display_message` se lit en grand avec OK. Retour ferme la lecture du message puis le tableau de bord.
+Après trois minutes d’inactivité sur l’accueil visible et au premier plan, la même vue devient l’écran de
+veille. La première touche reçue (y compris du téléphone) réveille l’accueil sans valider la carte sélectionnée.
+Pas de veille dans X, pendant un film ou son chargement, sur une fiche, en configuration ou en confirmation.
+L’interface décale le contenu chaque minute et le tamise après cinq minutes. Elle garde l’ambiance Canvas ;
+animations coupées avec le mode fixe ou la préférence système de mouvement réduit. Aucun changement d’entrée HDMI.
+
+- L’affichage fonctionne sans le NanoPi. Les portraits privés ne sont pas livrés dans Git. Hors ligne, avec
+  Pillow, `python3 tools/pack_dashboard.py DOSSIER_IMAGES NOUVEAU_DOSSIER` convertit les séquences du propriétaire
+  (96 JPEG de 400 × 400 par pose, `anim_*_s400` et `hermit_*_s400`) en WebP. Installer séparément les dix fichiers
+  dans `/etc/opentv/dashboard` (dossier root:opentv 0750, fichiers root:opentv 0640). Seul le kiosque authentifié
+  peut les demander. Sans pack : initiales, sans animation. Aucun compte, port ou accès réseau supplémentaire.
+- Données facultatives : `sudo -u opentv /opt/opentv/bin/opentv-pi dashboard-publish < projection.json`.
+  Fournir uniquement une projection explicitement destinée à l’écran du salon (UTF-8, 8 Kio maximum) :
+  `v` = 1, `audience` = `tv`, `at` = heure Unix source en secondes, `now` = texte de 0 à 70 caractères,
+  `upcoming` = 0 à 2 objets `when` (1–40) et `text` (1–80), `agents` = objet vide ou entrées `muse` et/ou
+  `hermit` avec `state` (`idle`, `working`, `making` ou `milestone`) et `until` (seconde Unix, au plus 15 min
+  après `at`). Les champs supplémentaires, liens et données futures ou périmées sont refusés. Le fichier local
+  `dashboard.v1.json` (0600) est remplacé atomiquement. Au bout de 30 min, retour à la semaine locale. Pas de
+  reprise automatique d’agenda personnel, de conversations ou de messages archivés. Ne pas importer de JSON brut
+  du NanoPi. L’envoi de messages TV reste soumis aux autorisations et à la durée du service existant.
+- Les nouveaux fichiers chargés par l’accueil sont vérifiés par le manifeste. Un nouvel accord propriétaire
+  est nécessaire pour conserver « Regarder » sans validation terrain après cette mise à jour.
+
 **0.9.3 — Cinéma : retrouver l’adresse du film.** À l’ouverture, si la dernière validation est périmée,
 OpenTV limite à 4 s la tentative sur le domaine déjà migré afin de garder du temps pour la racine de confiance
 (15 s maximum par requête par défaut, 26 s pour la résolution côté lecteur). Une migration exige une annonce

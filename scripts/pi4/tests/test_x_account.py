@@ -550,7 +550,7 @@ class TestXTilesBrowser(unittest.TestCase):
         node = NodeDriver(self, os.path.join(PI4, "tests", "e2e_x_tiles.js"), cfg)
 
         row = node.line("ROW ", timeout=90)
-        self.assertEqual(row[0]["row"], ["X", "X · Compte", "X · Essai"])   # ordre : X, puis le compte À CÔTÉ
+        self.assertEqual(row[0]["row"], ["X", "X · Compte", "X · Essai", "Tableau de bord"])   # ordre : X, puis le compte À CÔTÉ
         self.assertEqual([c["card"] for c in row], ["X", "X · Compte", "X · Essai"])
         self.assertEqual([c["htitle"] for c in row], ["X", "X · Compte", "X · Essai"])   # titre réellement rendu
         self.assertEqual([c["tag"] for c in row], [None, "Compte", "Essai"])            # cartes différenciées

@@ -29,7 +29,7 @@ import time
 import urllib.parse
 
 from . import VERSION, agents, bounded, musesetup, museweb, phoneremote, poweroff, validate, wifiscan, xentry, xprobe
-from . import xaccount, xtrial
+from . import dashboard, xaccount, xtrial
 from . import app as appmod   # constantes d'erreur du formulaire (app n'importe pas web : pas de cycle)
 
 TV_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; "
@@ -39,6 +39,7 @@ TV_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'sel
 SETUP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; "
              "base-uri 'none'; frame-ancestors 'none'")
 TV_STATIC = {"tv.js": "application/javascript; charset=utf-8", "keys.js": "application/javascript; charset=utf-8",
+             "dashboard.js": "application/javascript; charset=utf-8", "dashboard.css": "text/css; charset=utf-8",
              "cinema.js": "application/javascript; charset=utf-8", "cinema.css": "text/css; charset=utf-8",
              "canvas.js": "application/javascript; charset=utf-8", "tv.css": "text/css; charset=utf-8",
              "qrcode.js": "application/javascript; charset=utf-8", "setup.css": "text/css; charset=utf-8"}
@@ -329,6 +330,10 @@ class TVHandler(_Base):
         if path.startswith("/api/tv/"):
             if not self._key_ok():   # code explicite : la page TV sait qu'elle doit se recharger (clé tournée)
                 return self.send_json(403, {"ok": False, "error": TV_KEY_ERROR})
+            if path.startswith("/api/tv/dashboard/"):
+                data = dashboard.portrait(path[len("/api/tv/dashboard/"):])
+                if data is not None:
+                    return self.send(200, data, "image/webp")
             if path == "/api/tv/state":
                 return self.send_json(200, self.app.tv_state())
             if path == "/api/tv/foryou":

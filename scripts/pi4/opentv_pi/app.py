@@ -16,7 +16,7 @@ import time
 from . import (VERSION, agents, bootid, canvas_tools, canvas_tv, cec, config, fsutil, musesetup, netjobs, netstate,
                nethelper, peeruid, phoneremote, tools, tvcontrol, validate, wifiscan)
 from .foryou import ForYou, EngineError
-from . import cinema_meta, poweroff, promotion, xaccount, xaccountlink, xcontext, xentry, xescape, xprobe
+from . import cinema_meta, dashboard, poweroff, promotion, xaccount, xaccountlink, xcontext, xentry, xescape, xprobe
 from . import source as sourcemod
 from .playback import Playback
 from .playerclient import PlayerClient
@@ -1142,6 +1142,7 @@ class App:
                     **agents_out)
 
     def tv_state(self):
+        board = dashboard.view(self.cfg.state_dir)   # projection bornée, jamais sous le verrou
         canvas, power = self.canvas_view(), self.power.view()   # hors du verrou du service (lecture disque)
         with self.lock:
             m = self.message
@@ -1153,6 +1154,7 @@ class App:
             return {"device": (self.device or {}).get("name") or "OpenTV", "configured": self.device is not None,
                     "version": VERSION, "network": {"mode": self.net["mode"], "ip": self.net["ip"]},
                     "setup": self._setup_view(),
+                    "dashboard": board if self.device and not self.setup_mode else None,
                     "message": {"text": m["text"], "from": m["from"],
                                 "seconds_left": int(m["until"] - self.mono())} if m else None,
                     "agents": [x["id"] for x in assistants["list"] if x["connected"]],
@@ -1161,8 +1163,7 @@ class App:
                     "muse": self._muse_tv(assistants),
                     "foryou": self.foryou is not None, "remote": self._remote_view(),
                     "playback": self.playback.view(), "canvas": canvas, "power": power,
-                    # applications de l'accueil (rangée « Applications », jamais un film) : X TV Mode seulement
-                    "apps": xaccount.home_apps(self.cfg),   # X (x.com, ou /x-account/ en mode compte), X · Essai
+                    "apps": xaccount.home_apps(self.cfg),   # X uniquement ; la tuile Tableau de bord est locale
                     # pilotage par assistant : actions en attente (fiche, film lancé, touche), à réclamer une fois
                     "actions": {"pending": [] if self.setup_mode else self.tv_actions.pending()}}
 
