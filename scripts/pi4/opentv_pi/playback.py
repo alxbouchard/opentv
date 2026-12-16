@@ -47,7 +47,7 @@ def _reason(r):
 
 
 class Playback:
-    def __init__(self, source, client, log=None, mono=time.monotonic, poll_s=0.2, open_budget_s=8.0,
+    def __init__(self, source, client, log=None, mono=time.monotonic, poll_s=0.2, open_budget_s=26.0,
                  load_margin_s=25.0, ping_every_s=10.0, gate=lambda: False, needs_reset=False, handoff_s=0.0):
         self.source, self.client, self.gate = source, client, gate
         self.log = log or (lambda *a, **k: None)
@@ -231,11 +231,42 @@ class Playback:
                 return True
         return False
 
+    def _resolve(self, sess):
+        # Le réseau ne doit jamais retenir Retour. Seul ce contrôleur est autorisé à ouvrir le lecteur ;
+        # un résultat tardif est ignoré. Source refuse les recherches concurrentes.
+        done = threading.Event()
+        deadline = self.mono() + self.open_budget_s
+        result = []
+
+        def run():
+            try:
+                result.append(self.source.detail_url(sess["item"], deadline, cancel=sess["cancel"]))
+            except SourceError as e:
+                result.append(e)
+            except Exception:
+                result.append(SourceError("internal"))
+            finally:
+                done.set()
+
+        threading.Thread(target=run, daemon=True, name="film-resolution").start()
+        while not done.is_set():
+            left = deadline - self.mono()
+            if left <= 0 or sess["cancel"].is_set():
+                raise SourceError("timeout")
+            done.wait(min(.05, left))
+        if self.mono() >= deadline:
+            raise SourceError("timeout")
+        if isinstance(result[0], SourceError):
+            raise result[0]
+        return result[0]
+
     def _drive(self, sess):
         cfg = self.source.cfg
         try:
-            url, origin = self.source.detail_url(sess["item"], self.mono() + self.open_budget_s)
+            url, origin = self._resolve(sess)
         except SourceError as e:
+            if sess["cancel"].is_set():
+                return self._finish(sess, "closed", sess["why"])
             return self._finish(sess, "unavailable", "source_" + e.code)
         if sess["cancel"].is_set():
             return self._finish(sess, "closed", sess["why"])
@@ -273,6 +304,8 @@ class Playback:
                     why = _reason(st.get("reason") or st.get("outcome"))
                     if st.get("outcome") == "revealed" or why in USER_CLOSE or why == "cap":
                         return self._finish(sess, "closed", why)
+                    if st.get("outcome") in ("foreign", "navigated", "no-player", "timeout"):
+                        self.source.invalidate(sess["item"])
                     # sortie HDMI toujours tenue : « Lecture indisponible » avec sa raison exacte (aucun lancement)
                     return self._finish(sess, "unavailable", why if why == "audio_busy" else _reason(st.get("outcome")))
             elif errors == 0 and st is None:   # contrôleur redémarré : séance inconnue
@@ -280,6 +313,7 @@ class Playback:
             with self.lock:
                 loading = self.state == "loading"
             if loading and self.mono() > load_deadline:
+                self.source.invalidate(sess["item"])
                 self._close_ctl(sess, "timeout")
                 return self._finish(sess, "unavailable", "timeout")
             sess["cancel"].wait(self.poll_s)

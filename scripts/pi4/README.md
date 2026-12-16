@@ -1,5 +1,14 @@
 # OpenTV Raspberry Pi 4 — prototype (« Pi neuve → HDMI → QR → config → OpenTV → agent »)
 
+**0.9.3 — Cinéma : retrouver l’adresse du film.** À l’ouverture, si la dernière validation est périmée,
+OpenTV limite à 4 s la tentative sur le domaine déjà migré afin de garder du temps pour la racine de confiance
+(15 s maximum par requête par défaut, 26 s pour la résolution côté lecteur). Une migration exige une annonce
+HTTPS unique et une nouvelle liste validée. Le film est retrouvé par son identifiant stable, y compris sur les
+cartes avec bouton voisin. Un échec ne vaut pas validation pour les cinq minutes suivantes : un nouvel OK
+relance la vérification, jamais le clic précédent. Retour annule l’ouverture, même si le réseau ne répond pas.
+Le catalogue accepté et ses notes restent disponibles. Une modification du lecteur exige un nouvel accord
+propriétaire pour « Regarder » ; les tests simulés ne valent pas validation HDMI.
+
 **0.9.2 — activation native des boutons de X.** Quand le vrai bouton J’aime ou Enregistrer a le focus, le `keydown` Entrée validé s’arrête au bouton au lieu d’armer en parallèle un gestionnaire délégué sur un ancêtre. Chromium garde l’activation par défaut et le clic remonte normalement. Ce cas de double bascule (bouton remplacé, relâchement sur `body`) est reproductible en laboratoire ; il ne constitue pas une observation du code du site. Pas de remappage CEC supplémentaire, de clic simulé ni de changement pour les boutons ARIA, le son, les formulaires ou Retour.
 
 **0.9.1 — un appui OK, une seule cible.** Dans le fil de la tuile X, si le site remplace le cœur ou le signet pendant un appui, OpenTV attend le relâchement avant de remettre le focus sur la même action du même post. Sans relâchement pendant cinq secondes, la sélection est abandonnée. Aucune action de remplacement. Le délai de vérification de l’icône commence au relâchement. Un avis « non confirmé » disparaît si l’icône change tardivement. Aucun message de la télé ne prouve la sauvegarde sur le compte ; vérifie sur le même compte avant toute nouvelle action.

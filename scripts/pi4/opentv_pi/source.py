@@ -1,6 +1,6 @@
 """Source de lecture « Regarder » : configuration hors Git, porte d'autorisation fail-closed, résolveur d'adresse.
 
-Contrat (identique au pont NanoPi, sans le copier) :
+Contrat (moteur du pont NanoPi, politique de revalidation propre au Pi) :
 - `/etc/opentv/source.env` (root:opentv 0640, jamais dans Git ni dans le manifeste) porte la racine de confiance stable
   et l'approbation explicite `OPENTV_SOURCE_APPROVED=1`. Sans ces deux éléments, fichier absent/peu sûr/invalide :
   `available` est faux, « Regarder » n'apparaît pas et aucune requête n'est émise.
@@ -19,6 +19,7 @@ import importlib.util
 import os
 import re
 import stat
+import threading
 import time
 import urllib.parse
 
@@ -32,7 +33,7 @@ DEFAULTS = {
     "OPENTV_PLAYER_MAX_S": "14400",
     "OPENTV_PLAY_ASSIST_S": "15",
     "OPENTV_PLAY_SETTLE_S": "1.5",
-    "OPENTV_SOURCE_FETCH_TIMEOUT_S": "4",
+    "OPENTV_SOURCE_FETCH_TIMEOUT_S": "15",
     "OPENTV_SOURCE_SESSION_CHECK_S": "300",
     "OPENTV_ROUTE_BUDGET_S": "6",
 }
@@ -118,7 +119,7 @@ class SourceConfig:
         self.kind = v["OPENTV_SOURCE_KIND"] if v["OPENTV_SOURCE_KIND"] in KINDS else "site-player"
         self.anchor = v["OPENTV_SOURCE_TRUST_ANCHOR"] if status == "ok" else ""
         self.max_s = self.assist_s = self.settle_s = 0.0
-        self.fetch_timeout_s, self.session_check_s, self.route_budget_s = 4.0, 300.0, 6.0
+        self.fetch_timeout_s, self.session_check_s, self.route_budget_s = 15.0, 300.0, 6.0
         if status == "ok":
             self.max_s = _num(v["OPENTV_PLAYER_MAX_S"], 60, 6 * 3600)
             self.assist_s = _num(v["OPENTV_PLAY_ASSIST_S"], 3, 60)
@@ -180,10 +181,98 @@ def load_engine(engine_dir, name="opentv_pi_source_engine"):
         spec.loader.exec_module(mod)
     except (OSError, ImportError, SyntaxError):
         raise SourceError("engine_missing")
-    for attr in ("Resolver", "RouteMap", "DiscoveryFailed", "load_catalogue_meta", "valid_public_host", "Config"):
+    for attr in ("Resolver", "RouteMap", "DiscoveryFailed", "load_catalogue_meta", "valid_public_host", "Config",
+                 "_Moved", "_Cards"):
         if not hasattr(mod, attr):
             raise SourceError("engine_incompatible")
     return mod
+
+
+def _pi_resolver(engine):
+    """Politique de découverte du Pi ; les preuves d’identité restent celles du moteur livré."""
+    class PiResolver(engine.Resolver):
+        listing = None
+        published = None
+        collect_routes = False
+        prefer_anchor = False
+
+        def same_origin(self, url, host=None):
+            u = urllib.parse.urlsplit(url)
+            if u.scheme != "https" or u.username is not None or u.password is not None:
+                return None
+            return super().same_origin(url, host)
+
+        def _probe(self, host, cached, deadline):
+            try:
+                return super()._probe(host, cached, deadline)
+            except engine._Moved as move:
+                if len(move.hosts) != 1:
+                    raise engine.DiscoveryFailed("ambiguous_move") from None
+                raise
+
+        def _follow(self, url, deadline, must_start=None, host=None):
+            final, body = super()._follow(url, deadline, must_start, host)
+            if must_start:   # conservé uniquement jusqu’à la validation complète de cette liste
+                self.listing = (final, body)
+            return final, body
+
+        def _refresh_locked(self, budget, min_age):
+            c, now = self.cache, self.clock()
+            if c and min_age is not None and 0 <= now - c["validated_at"] < min_age:
+                return c
+            start = time.monotonic()
+            end = start + (budget if budget is not None else 3 * self.timeout + 2)
+            self.listing = self.published = None
+            try:
+                st = None
+                if c and c["host"] != self.anchor and not self.prefer_anchor:
+                    # Aucune ancienne sous-page ne doit masquer une rotation si la racine est muette.
+                    fast = start + min(4., (end - start) / 4)
+                    try:
+                        st = self._resolve(c["host"], None, fast, 0, set())
+                    except engine.DiscoveryFailed as e:
+                        engine.log("host_failed", why=str(e).lower())
+                if st is None:
+                    # Chaîne indépendante : même le domaine muet peut être réannoncé explicitement.
+                    st = self._resolve(self.anchor, None, end, 0, set())
+                routes = _published_routes(engine, st, self.listing) if self.collect_routes else None
+                if time.monotonic() >= end:
+                    raise engine.DiscoveryFailed("timeout")
+                result = self._commit(c, st, now)
+                self.published = routes
+                return result
+            finally:
+                self.listing = None
+
+    return PiResolver
+
+
+def _published_routes(engine, st, listing):
+    """Même réponse que celle validée par Resolver : aucune seconde lecture, aucun ID dérivé."""
+    from . import catalogue_pages
+    url, body = listing
+    origin = "https://" + st["host"]
+    if urllib.parse.urlsplit(url).path != st["listing_path"] or not url.startswith(origin + "/"):
+        raise engine.DiscoveryFailed("listing_origin")
+    dest = catalogue_pages.Collection(dict(st, origin=origin), 2000)
+    try:
+        page = body.decode("utf-8")
+        parser = catalogue_pages.Cards(dest)
+        parser.feed(page)
+        parser.close()
+        if parser.depth:
+            raise catalogue_pages.Invalid("incomplete")
+        if not parser.cards:
+            legacy = engine._Cards(4000)
+            legacy.feed(page)
+            legacy.close()
+            for card in legacy.items:
+                if card.get("site_id"):
+                    # Les anciennes cartes ne garantissent pas de titre ; seule la paire ID/chemin importe.
+                    dest.add(card["site_id"], card["href"], card["title"] or "-", None, None)
+    except (catalogue_pages.Invalid, ValueError, RecursionError, AssertionError):
+        raise engine.DiscoveryFailed("listing_routes") from None
+    return {sid: item["detail_path"] for sid, item in dest.items.items()}
 
 
 class Source:
@@ -191,6 +280,11 @@ class Source:
 
     def __init__(self, cfg, engine_dir, state_dir, catalogue_file, log=None, fetch=None, clock=time.time,
                  engine=None):
+        self._lock = threading.Lock()
+        self._recheck = False
+        self._prefer_anchor_once = False
+        self._suspect = set()
+        self._cancel = None
         self.cfg, self.catalogue_file, self.log = cfg, catalogue_file, log or (lambda *a, **k: None)
         self.br = engine or load_engine(engine_dir)
         # journal du moteur redirigé et caviardé (le moteur journalise hôte/préfixe/jeton en clair sur le NanoPi)
@@ -199,9 +293,23 @@ class Source:
         self.resolver = self.router = None
         if cfg.ok:
             os.makedirs(state_dir, mode=0o700, exist_ok=True)
-            self.resolver = self.br.Resolver(cfg.anchor, os.path.join(state_dir, "prefix.json"), fetch=fetch,
-                                             clock=clock, timeout=cfg.fetch_timeout_s,
-                                             session_check=cfg.session_check_s)
+            if fetch is None:
+                from .catalogue import public_fetch
+                fetch = public_fetch(self.br)
+
+            def guarded_fetch(url, timeout):
+                # Un appel déjà parti peut finir après Retour, jamais en lancer un autre ni valider sa réponse.
+                cancel = self._cancel
+                if cancel is not None and cancel.is_set():
+                    raise SourceError("cancelled")
+                result = fetch(url, timeout)
+                if cancel is not None and cancel.is_set():
+                    raise SourceError("cancelled")
+                return result
+
+            resolver = _pi_resolver(self.br)
+            self.resolver = resolver(cfg.anchor, os.path.join(state_dir, "prefix.json"), fetch=guarded_fetch,
+                                     clock=clock, timeout=cfg.fetch_timeout_s, session_check=cfg.session_check_s)
             self.router = self.br.RouteMap(self.resolver, os.path.join(state_dir, "routes.json"))
 
     @property
@@ -222,33 +330,94 @@ class Source:
         host = host or self.resolver.anchor
         return bool(ep) and host == ep["host"] and item["detail_path"].split("/")[1] == ep.get("token")
 
-    def detail_url(self, uid_item, deadline):
+    def invalidate(self, item):
+        """Échec avant révélation : contrôler au prochain OK, jamais de relance du lecteur."""
+        self._recheck = True
+        self._prefer_anchor_once = True
+        if item.get("site_id"):
+            self._suspect.add(str(item["site_id"]))
+
+    def _check(self, deadline):
+        r, router = self.resolver, self.router
+        if r is None or router is None:
+            raise SourceError("unavailable")
+        # Un rafraîchissement du catalogue est un autre processus. Revalider un changement disque,
+        # sans faire confiance à lui seul à un nouveau domaine ni régresser vers un instantané plus vieux.
+        disk = r._load()
+        c = r.cache
+        now = r.clock()
+        newer = bool(disk and (not c or disk["validated_at"] > c["validated_at"]))
+        if (not newer and not self._recheck and c and c.get("token") and r.status() == "fresh"
+                and 0 <= now - c["validated_at"] < r.session_check):
+            return
+        r.prefer_anchor = newer or self._prefer_anchor_once
+        self._prefer_anchor_once = False
+        self._recheck = True
+        r.collect_routes = True
+        try:
+            r.refresh(budget=max(0., deadline - time.monotonic()))
+        except (self.br.DiscoveryFailed, ValueError, OSError) as e:
+            self.log("source_session_check_failed", **redact_fields({"why": str(e).lower()}
+                     if isinstance(e, self.br.DiscoveryFailed) else {}))
+            raise SourceError("discovery_failed") from None
+        ep = r.epoch()
+        # Même préfixe et même jeton ne garantissent pas des identifiants opaques inchangés.
+        st = router._fresh(ep["key"])
+        router._ingest(st, r.published.items())
+        st["listing_done"] = True
+        router.state = st
+        router._save()
+        self._recheck = False
+
+    def detail_url(self, uid_item, deadline, cancel=None):
+        if not self._lock.acquire(blocking=False):
+            raise SourceError("busy")
+        try:
+            self._cancel = cancel
+            return self._detail_url(uid_item, deadline)
+        finally:
+            self._cancel = None
+            self._lock.release()
+
+    def _detail_url(self, uid_item, deadline):
         """-> (url, origine) de la fiche, époque validée + chemin exact (catalogue même époque ou table de routage
         publiée par le site). Jamais d'identifiant calculé ni d'URL fournie par un appelant. Lève SourceError."""
-        if not self.available:
+        if self.resolver is None or self.router is None:
             raise SourceError("unavailable")
         item, host = self.item(uid_item)
-        D = self.br.DiscoveryFailed
-        try:
-            self.resolver.current(budget=max(0.5, deadline - time.monotonic()), check=True)
-        except D:
+        if time.monotonic() >= deadline:
             raise SourceError("discovery_failed")
+        self._check(deadline)
         ep = self.resolver.epoch()
         if not ep or not ep.get("token"):
             raise SourceError("no_epoch")
         origin, prefix, token = ep["origin"], ep["prefix"], ep["token"]
         direct, sid, rel = self._direct_ok(item, ep, host), item.get("site_id"), None
+        # Un préfixe peut changer sans changement de jeton. Les chemins du catalogue ne portent pas
+        # le préfixe : après cette rotation, exiger une correspondance explicite, même après redémarrage.
+        history = self.resolver.cache.get("history", ())
+        rotated = any(h["host"] == ep["host"] and h.get("token") == token and h["prefix"] != prefix
+                      for h in history)
+        st = self.router.state
+        if st and st["epoch"] == ep["key"] and (sid in st["conflicts"] or item["detail_path"] in st["map"].values()):
+            direct = False
+        direct = direct and not rotated and sid not in self._suspect
         if sid:
             kind, found = (self.router.peek(ep, sid) if direct else
                            self.router.resolve(ep, sid, min(deadline, time.monotonic() + self.cfg.route_budget_s)))
             if kind == "found":
+                self._suspect.discard(sid)
                 rel = found
-            elif kind == "absent" and not direct:
+            elif not direct:
+                if kind == "absent":
+                    self._recheck = True
                 raise SourceError("unmapped")
         if rel is None:
             if not direct:
                 raise SourceError("unmapped")
             rel = item["detail_path"]
+        if time.monotonic() >= deadline:
+            raise SourceError("timeout")
         url = "%s/%s/%s" % (origin, prefix, rel)
         u = urllib.parse.urlsplit(url)
         tail = u.path[len(prefix) + 2:]

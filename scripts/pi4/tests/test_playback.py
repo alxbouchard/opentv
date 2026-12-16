@@ -172,7 +172,10 @@ class FakeSource:
         self.fail, self.delay = fail, delay
         self.cfg = type("C", (), {"assist_s": 3.0, "settle_s": 0.1, "max_s": 600.0})()
 
-    def detail_url(self, item, deadline):
+    def invalidate(self, item):
+        self.invalidated = True
+
+    def detail_url(self, item, deadline, cancel=None):
         time.sleep(self.delay)
         if self.fail:
             raise srcmod.SourceError(self.fail)

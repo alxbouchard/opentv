@@ -283,6 +283,21 @@ class TestIndependentOfTrialAndPromotion(Fixture):
 
 
 class TestCarry(Fixture):
+    def test_source_resolution_change_requires_a_new_owner_decision(self):
+        self.base()
+        self.enable(version="0.9.2")
+        before = read(self.o, "rb")
+        changed = ["opentv_pi/playback.py", "opentv_pi/source.py"]
+        for module in changed:
+            self.touch("opt/opentv/lib/" + module)
+        remanifest(self.man)
+        with self.assertRaises(promotion.OwnerRefused) as cm:
+            self.carry(version="0.9.3")
+        self.assertEqual(str(cm.exception), "player_changed")
+        self.assertEqual(sorted(cm.exception.changed), changed)
+        self.assertEqual(read(self.o, "rb"), before)
+        self.assertEqual(self.ocheck(version="0.9.3"), "stale")
+
     def test_simple_update_carried_player_change_refused(self):
         h = self.base()
         first, _ = self.enable(version="0.7.35")
