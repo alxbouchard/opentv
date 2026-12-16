@@ -73,6 +73,28 @@ class BoardScreen(unittest.TestCase):
             if os.getenv('OPENTV_DASHBOARD_ART'):
                 pg.wait_for_function("Array.from(document.querySelectorAll('#dbPeople img')).filter(i=>i.naturalWidth).length===2")
             shot('tableau')
+            tasks = [dict(when=f'Jour {i} · À partir de 15 h, avant la répétition',
+                          text=f'{i} · Préparer les décors et vérifier le matériel pour le prochain atelier')
+                     for i in range(1, 6)]
+
+            def check_rows():
+                self.assertEqual(pg.locator('.db-event span').all_text_contents(), [r['text'] for r in tasks])
+                self.assertEqual(pg.locator('.db-event time').all_text_contents(), [r['when'] for r in tasks])
+                self.assertTrue(pg.evaluate("""() => Array.from(document.querySelectorAll('.db-event *')).every(el => {
+                    const b = el.getBoundingClientRect();
+                    return b.top > 100 && b.bottom < 965 && b.left > 850 && b.right < 1840 &&
+                        el.scrollHeight <= el.clientHeight+1 && el.scrollWidth <= el.clientWidth+1;
+                })"""))
+
+            override['dashboard'] = dict(tasks=True, upcoming=tasks)
+            step(3100)
+            self.assertEqual(pg.inner_text('#dbNow'), 'Mes tâches')
+            check_rows()
+            shot('taches')
+            app.show_message('muse', 'La préparation de la prochaine répétition est terminée.', 10)
+            step(3100)
+            check_rows()
+            app.mono.t += 11
             app.show_message('hermit', 'Un message pour le salon.', 60)
             override['dashboard'] = dict(agents=dict(hermit='working'), upcoming=[dict(when='18 h', text='Atelier')])
             step(3000)
@@ -103,6 +125,11 @@ class BoardScreen(unittest.TestCase):
             self.assertFalse(pg.is_visible('#home'))
             self.assertFalse(pg.is_visible('#remotebox'))
             shot('veille')
+            override['dashboard'] = dict(tasks=True, upcoming=tasks)
+            step(3100)
+            check_rows()
+            shot('veille-taches')
+            override.clear()
             pg.keyboard.down('Enter')
             pg.keyboard.down('Enter')
             pg.keyboard.up('Enter')

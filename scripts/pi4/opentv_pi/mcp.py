@@ -26,6 +26,7 @@ INSTRUCTIONS = ("OpenTV (Raspberry Pi) : outils bornés « Pour toi » (status, 
                 "seulement quand Alex le demande. Les sorties ne contiennent jamais d'URL. Les décisions sensibles "
                 "restent à l'humain.")
 ERRORS_FR = {"unauthorized": "agent non autorisé", "forbidden_scope": "outil hors des droits de cet agent",
+             "already_initialized": "liste déjà initialisée", "dashboard_unavailable": "tableau de bord indisponible",
              "invalid_params": "paramètres invalides", "rate_limited": "trop de demandes, réessaie plus tard",
              "locked": "Agent Port verrouillé temporairement", "unknown_id": "identifiant absent du catalogue accepté",
              "usage": "requête refusée",
@@ -147,7 +148,7 @@ class Session:
             # liste recalculée à CHAQUE demande depuis les droits authentifiés de CETTE session (whoami) : jamais un
             # cache partagé ; les outils Canvas n'apparaissent qu'avec la permission facultative « canvas »
             sc = r["result"].get("scopes") or []
-            return _ok(mid, {"tools": tools.public_tools(sc) + canvas_tools.public_tools(sc)})
+            return _ok(mid, {"tools": tools.public_tools(sc, r["result"].get("agent")) + canvas_tools.public_tools(sc)})
         if method == "tools/call":
             name, args = params.get("name"), params.get("arguments", {})
             mod = next((m for m in (tools, canvas_tools) if isinstance(name, str) and name in m.TOOL_BY_NAME), None)

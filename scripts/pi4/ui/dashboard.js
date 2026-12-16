@@ -63,18 +63,20 @@
     });
     return box;
   }
-  function calendar(d, rows) {
-    var id = d.toDateString(), sig = JSON.stringify(rows), week = $("dbWeek"), list = $("dbEvents");
+  function calendar(d, rows, tasks) {
+    var id = d.toDateString(), sig = JSON.stringify([tasks, rows]), week = $("dbWeek"), list = $("dbEvents");
     if (day === id && events === sig) { return; }
     day = id; events = sig;
     var label = d.toLocaleDateString("fr-CA", { weekday: "long", day: "numeric", month: "long" });
     text("dbDate", label.charAt(0).toUpperCase() + label.slice(1));
-    text("dbNext", rows.length ? "À venir" : "Cette semaine");
+    list.parentNode.classList.toggle("db-tasks", !!tasks);
+    text("dbNext", tasks ? "Mes tâches" : (rows.length ? "À venir" : "Cette semaine"));
     week.hidden = !!rows.length; week.textContent = ""; list.textContent = "";
     if (rows.length) {
       rows.forEach(function (r) {
         var entry = node("div", "db-event");
-        entry.appendChild(node("time", "", r.when)); entry.appendChild(node("span", "", r.text));
+        if (r.when) { entry.appendChild(node("time", "", r.when)); }
+        entry.appendChild(node("span", "", r.text));
         list.appendChild(entry);
       });
       return;
@@ -116,7 +118,7 @@
     } else {
       if (reading) { clearDialogue(); }
       text("dbTime", ("0"+d.getHours()).slice(-2) + ":" + ("0"+d.getMinutes()).slice(-2));
-      calendar(d, board.upcoming || []);
+      calendar(d, board.upcoming || [], board.tasks);
       Object.keys(names).forEach(function (id) {
         if (!people[id]) {
           var box = people[id] = node("div", "db-person");
@@ -129,11 +131,12 @@
           (connected ? (id === "muse" ? "Connectée" : "Connecté") : "En veille");
         if (person.lastChild.textContent !== status) { person.lastChild.textContent = status; }
       });
-      text("dbLabel", msg ? "Message de " + author : "En ce moment");
-      var title = msg ? msg.text : board.now || (last.count ? "À l’affiche" : "Tableau de bord");
+      text("dbLabel", msg ? "Message de " + author : (board.tasks && !board.now ? "Muse" : "En ce moment"));
+      var title = msg ? msg.text : board.now || (board.tasks ? "Mes tâches" : last.count ? "À l’affiche" : "Tableau de bord");
       $("dbNow").className = title.length > 26 ? "db-long" : "";
       text("dbNow", title);
-      text("dbSub", msg || board.now || !last.count ? "" : last.count + (last.count === 1 ? " film dans Cinéma" : " films dans Cinéma"));
+      $("dbNext").hidden = !!board.tasks && !msg && !board.now;
+      text("dbSub", board.tasks || msg || board.now || !last.count ? "" : last.count + (last.count === 1 ? " film dans Cinéma" : " films dans Cinéma"));
     }
     text("dbHelp", mode === "auto" ? "Appuie sur une touche pour revenir à OpenTV" :
          (talking ? "↩   Retour au tableau de bord" : (msg ? "OK   Lire le message           " : "") + "↩   Retour à OpenTV"));

@@ -470,6 +470,25 @@ class Registry:
             return {k: {"scopes": v.get("scopes", []), "created_at": v.get("created_at")}
                     for k, v in sorted(self.data["agents"].items())}
 
+    def display_grants(self):
+        """Générations autorisées pour le tableau de bord, sans secret ni contenu personnel."""
+        with self.lock:
+            self._reload()
+            if self.corrupt:
+                return {}
+            grants = {}
+            for agent in ('muse-device', 'hermit'):
+                record = self.data['agents'].get(agent)
+                if not isinstance(record, dict):
+                    continue
+                stamp = record.get('created_at')
+                allowed = _valid_scopes(ceiling(self.data['policy'], agent))
+                scopes = [x for x in _valid_scopes(record.get('scopes')) if x in allowed]
+                if ('display' in scopes and not linked_paused(agent, scopes)
+                        and type(stamp) in (int, float) and 0 <= stamp < 253402300800):
+                    grants[agent] = stamp
+            return grants
+
     def authenticate(self, agent_id, token):
         """-> scopes (liste triée) ou None. Comparaison en temps constant."""
         if not isinstance(agent_id, str) or not validate.AGENT_ID_RE.fullmatch(agent_id) or \

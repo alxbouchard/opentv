@@ -38,7 +38,8 @@ WHEEL_SHA256 = "f221081107b8c48184d99f7019604486376e7ef826037e70aad6b02540732c23
 UPSTREAM = os.environ.get("OPENTV_TEST_MUSE_UPSTREAM",
                           os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(PI4))),
                                        "muse-gadget-sdk-review"))
-EXPECTED = ["opentv.catalogue_list", "opentv.close_player", "opentv.display_message", "opentv.feedback",
+EXPECTED = ["opentv.catalogue_list", "opentv.close_player", "opentv.dashboard_state", "opentv.dashboard_update",
+            "opentv.display_message", "opentv.feedback",
             "opentv.history", "opentv.play_title", "opentv.present_title", "opentv.recommend", "opentv.remote_control",
             "opentv.search", "opentv.status", "opentv.x_context"]   # 0.7.7 : + x_context (lecture, non fiable)
 CONTROL = ["control", "display", "feedback", "read"]

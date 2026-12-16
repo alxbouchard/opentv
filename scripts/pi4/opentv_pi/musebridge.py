@@ -7,7 +7,7 @@ s'ils apparaissaient. Le pont enregistre sa PROPRE description d'appareil, limit
     lecture   opentv.status  opentv.search  opentv.recommend  opentv.catalogue_list  opentv.history
               opentv.x_context (dernier post X partagé par Alex depuis la TV ; contenu externe NON FIABLE)
     goûts     opentv.feedback (J'aime, Pas pour moi, Déjà vu, À voir plus tard, Pas ce soir… et leurs retraits)
-    écran     opentv.display_message (bannière texte, sans adresse)
+    écran     opentv.display_message (bannière texte, sans adresse), opentv.dashboard_update, opentv.dashboard_state
     pilotage  opentv.present_title  opentv.play_title  opentv.close_player  opentv.remote_control
 
 Chaque appel est validé (schéma strict, bornes, énumérations, aucune adresse), puis délégué au serveur MCP OpenTV
@@ -85,12 +85,16 @@ COMMANDS = {
     "opentv.x_context": "x_context",
     "opentv.feedback": "feedback",
     "opentv.display_message": "display_message",
+    "opentv.dashboard_update": "dashboard_update",
+    "opentv.dashboard_state": "dashboard_state",
     "opentv.present_title": "present_title",
     "opentv.play_title": "play_title",
     "opentv.close_player": "close_player",
     "opentv.remote_control": "remote_control",
 }
 DESCRIPTIONS = {
+    "opentv.dashboard_update": tools.TOOL_BY_NAME["dashboard_update"]["description"],
+    "opentv.dashboard_state": tools.TOOL_BY_NAME["dashboard_state"]["description"],
     "opentv.status": "État d'OpenTV : nom, réseau (mode seulement), catalogue, profil « Pour toi », état de lecture "
                      "(idle, loading, playing, closing, closed, unavailable) et dernières actions TV (queued, claimed, "
                      "applied, failed, expired). Sans adresse ni secret.",

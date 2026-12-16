@@ -1,7 +1,7 @@
 """Outils typés de l'Agent Port (source unique des schémas MCP et de la validation côté service)."""
 import re
 
-from . import validate
+from . import dashboard, validate
 
 FEEDBACK_ACTIONS = ("clear-not-tonight", "clear-opinion", "dislike", "like", "not-tonight", "seen", "unseen",
                     "unwatchlist", "watchlist")   # = opentv_foryou.ACTIONS (vérifié par les tests)
@@ -92,6 +92,20 @@ TOOLS = [
      "inputSchema": _obj({"text": {"type": "string", "minLength": 1, "maxLength": 140,
                                    "description": "Message affiché"},
                           "seconds": _int(5, 60, 15, "Durée d'affichage")}, ("text",))},
+    {"name": "dashboard_update", "scope": "display", "title": "Mettre à jour les tâches du salon",
+     "description": "Tableau de bord ET veille de la TV. replace remplace la liste entière : 1 à 5 tâches autorisées "
+                    "pour cet écran, task1 à task5 sans trou, when1 à when5 facultatifs. Aucune conversation, aucun "
+                    "secret. clear seul pour tout retirer sur demande ; initialize réservé au premier import. "
+                    "Publier à chaque changement et avant expiration. Enregistré ne signifie pas affiché.",
+     "inputSchema": _obj({"action": {"type": "string", "enum": ["replace", "clear", "initialize"]},
+                          "ttl_hours": _int(1, 168, 168, "Durée de la liste en heures"),
+                          **{key+str(i): {"type": "string", "minLength": 1, "maxLength": size,
+                                          "description": desc+str(i)} for i in range(1, 6)
+                             for key, size, desc in (("task", 80, "Tâche "), ("when", 56, "Échéance "))}}, ("action",))},
+    {"name": "dashboard_state", "scope": "display", "title": "Actualiser mon avatar",
+     "description": "État temporaire de ton propre avatar sur le tableau de bord et la veille. Sans ouvrir l'écran.",
+     "inputSchema": _obj({"state": {"type": "string", "enum": list(dashboard.STATES)},
+                          "seconds": _int(5, 900, 60, "Durée en secondes")}, ("state",))},
     # ---- pilotage (scope « control », accordé explicitement par le propriétaire) : commandes SÉMANTIQUES typées,
     # jamais d'URL, de chemin, de touche brute de la TV, de durée libre ni de boucle ; résultats = état accepté/persisté
     # côté service (file d'actions TV numérotée, état de lecture), jamais une affirmation sur les pixels.
@@ -133,8 +147,15 @@ TOOL_BY_NAME = {t["name"]: t for t in TOOLS}
 CONTROL_TOOLS = tuple(t["name"] for t in TOOLS if t["scope"] == "control")
 
 
-def public_tools(scopes):
-    return [{k: t[k] for k in ("name", "title", "description", "inputSchema")} for t in TOOLS if t["scope"] in scopes]
+def permitted(name, agent):
+    if name == 'dashboard_update':
+        return agent == 'muse-device'
+    return name != 'dashboard_state' or agent in ('muse-device', 'hermit')
+
+
+def public_tools(scopes, agent=None):
+    return [{k: t[k] for k in ("name", "title", "description", "inputSchema")}
+            for t in TOOLS if t["scope"] in scopes and permitted(t["name"], agent)]
 
 
 def validate_args(name, args):
@@ -143,6 +164,8 @@ def validate_args(name, args):
     if t is None:
         raise ValueError("unknown_tool")
     out = check_schema(t, args)
+    if name == 'dashboard_update':
+        dashboard.rows(out)
     if name == "display_message" or (name == "present_title" and "text" in out):
         out["text"] = validate.message_text(out["text"])
     return out
@@ -236,6 +259,15 @@ def dispatch(ctx, agent, scopes, name, a):
         res = fn() if callable(fn) else {"available": False}
     elif name == "display_message":
         res = ctx.show_message(agent, a["text"], a["seconds"])
+    elif name in ('dashboard_update', 'dashboard_state'):
+        if not permitted(name, agent) or 'display' not in scopes:
+            raise ToolError('forbidden_scope')
+        try:
+            res = dashboard.apply(ctx, agent, name, a)
+        except FileExistsError:
+            raise ToolError('already_initialized') from None
+        except (OSError, ValueError):
+            raise ToolError('dashboard_unavailable') from None
     elif name in CONTROL_TOOLS:
         # pilotage : le contexte (App) est seul juge (catalogue accepté, portes de lecture, priorité humaine) ;
         # refus = ToolError(code stable), jamais une exception interne vers l'agent

@@ -169,6 +169,7 @@ class TestTools(unittest.TestCase):
     def test_schemas_are_closed_and_bounded(self):
         names = [t["name"] for t in tools.TOOLS]
         self.assertEqual(names, ["status", "recommend", "catalogue_list", "search", "feedback", "history", "x_context", "display_message",
+                                 "dashboard_update", "dashboard_state",
                                  "present_title", "play_title", "close_player", "remote_control"])
         for t in tools.TOOLS:
             self.assertFalse(t["inputSchema"].get("additionalProperties", True), t["name"])

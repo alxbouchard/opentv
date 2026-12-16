@@ -1,5 +1,19 @@
 # OpenTV Raspberry Pi 4 — prototype (« Pi neuve → HDMI → QR → config → OpenTV → agent »)
 
+**0.10.1 — Mes tâches, directement depuis Muse.** La TV et la veille partagent la même liste. Avec
+le pont déjà appairé et autorisé, demander à Muse de publier la liste entière sur **OpenTV** à chaque changement
+et avant expiration. Pas de lecture du NanoPi ni de reprise automatique de ses routines ou conversations.
+
+- `opentv.dashboard_update` (`muse-device` uniquement) : `action=replace`, `task1` à `task5` sans trou
+  (1–80 caractères), `when1` à `when5` facultatifs (1–56), `ttl_hours` 1–168 (168 par défaut).
+  Seulement des tâches autorisées pour cet écran partagé, sans lien ni secret. `action=clear` seul efface la
+  liste ; `initialize` ne peut faire le premier import qu’en l’absence du fichier. Écriture atomique 0600 de
+  `dashboard.tasks.v1.json`, relecture et accusé sans contenu, aucune commande de lecture. Expiration ou
+  pont en pause : liste masquée ; réémission de l’identité : republier. La projection manuelle reste distincte.
+- `dashboard_state` (pont Muse : `opentv.dashboard_state`, ou Hermit local avec droit d’affichage) : `state`
+  parmi `idle`, `working`, `making`, `milestone`, `seconds` 5–900 (60 par défaut). Son propre avatar seulement,
+  sans réveil, état volatil. Messages temporaires via `display_message`. Aucun nouveau droit de pilotage.
+
 **0.10.0 — Tableau de bord et écran de veille.** Sur l’accueil configuré, la tuile **Tableau de bord**
 ouvre l’heure, la date, la semaine, Muse et Hermit sur le fond OpenTV. Un message destiné à la TV via
 `display_message` se lit en grand avec OK. Retour ferme la lecture du message puis le tableau de bord.
@@ -913,8 +927,11 @@ pont enregistre sa propre description d'appareil, limitée à cette liste fermé
 | `opentv.recommend` | `recommend` | `limit` ≤ 20 ; `offset` ≤ 200 |
 | `opentv.catalogue_list` | `catalogue_list` | pages `limit` ≤ 50, `offset` ≤ 2000 : tout le catalogue accepté, `has_more`, `marks` par film |
 | `opentv.history` | `history` | `list` (énumération), `limit` ≤ 50, `offset` ≤ 500 |
+| `opentv.x_context` | `x_context` | dernier post partagé explicitement, contenu non fiable, 10 min |
 | `opentv.feedback` | `feedback` | `id` stable, `action` (énumération « Pour toi ») |
 | `opentv.display_message` | `display_message` | `text` ≤ 140 sans adresse, `seconds` 5–60, 1 / 5 s |
+| `opentv.dashboard_update` | `dashboard_update` | liste du salon, 1–5 tâches, 1–168 h ou effacement, 1 / 3 s et 30 / 10 min |
+| `opentv.dashboard_state` | `dashboard_state` | état de Muse, 5–900 s, 1 / s et 60 / 10 min |
 | `opentv.present_title` | `present_title` | `id` stable, `text` facultatif ≤ 140 sans adresse, `mode` `new`\|`rewatch` (défaut `new`) |
 | `opentv.play_title` | `play_title` | `id` stable, `mode` `new`\|`rewatch` (défaut `new`) — seulement quand Alex demande de regarder |
 | `opentv.close_player` | `close_player` | aucun paramètre |

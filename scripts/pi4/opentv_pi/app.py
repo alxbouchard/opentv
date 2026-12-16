@@ -1142,7 +1142,7 @@ class App:
                     **agents_out)
 
     def tv_state(self):
-        board = dashboard.view(self.cfg.state_dir)   # projection bornée, jamais sous le verrou
+        board = dashboard.for_tv(self)   # lecture disque hors verrou
         canvas, power = self.canvas_view(), self.power.view()   # hors du verrou du service (lecture disque)
         with self.lock:
             m = self.message

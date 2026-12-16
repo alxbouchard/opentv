@@ -29,6 +29,7 @@ from opentv_pi import (agentport, agents, app as appmod, canvas as cv, canvas_to
 CANVAS_NAMES = ["canvas_status", "canvas_preview", "canvas_cancel"]
 FIXED_TOOLS = ["status", "recommend", "catalogue_list", "search", "feedback", "history", "x_context", "display_message",
           "present_title", "play_title", "close_player", "remote_control"]
+MUSE_TOOLS = FIXED_TOOLS[:8] + ["dashboard_update", "dashboard_state"] + FIXED_TOOLS[8:]
 CONTROL = ["control", "display", "feedback", "read"]
 KNOWN = appmod.KNOWN_AGENTS
 
@@ -129,10 +130,10 @@ class TestScopeModel(unittest.TestCase):
         self.assertEqual(agents.with_optional(CONTROL, ["read"]), CONTROL)
 
     def test_existing_tool_and_muse_command_surfaces_are_unchanged(self):
-        self.assertEqual([t["name"] for t in tools.TOOLS], FIXED_TOOLS)
+        self.assertEqual([t["name"] for t in tools.TOOLS], MUSE_TOOLS)
         self.assertTrue(all(t["scope"] != "canvas" for t in tools.TOOLS))
-        self.assertEqual(len(musebridge.COMMANDS), 12)   # 0.7.7 : + opentv.x_context (lecture)
-        self.assertEqual(sorted(musebridge.COMMANDS.values()), sorted(FIXED_TOOLS))
+        self.assertEqual(len(musebridge.COMMANDS), 14)   # 0.10.1 : + tableau de bord (affichage)
+        self.assertEqual(sorted(musebridge.COMMANDS.values()), sorted(MUSE_TOOLS))
         self.assertEqual(sorted(musebridge.command_specs()), sorted(musebridge.COMMANDS))
         self.assertFalse(set(CANVAS_NAMES) & set(musebridge.COMMANDS.values()))
         self.assertFalse(set(CANVAS_NAMES) & set(tools.TOOL_BY_NAME))
@@ -331,7 +332,7 @@ class TestDynamicTools(Base):
         p = Port(self, a)
         self.assertEqual(p.raw("muse-device", tok, None, op="whoami")["result"],
                          {"agent": "muse-device", "scopes": CONTROL})
-        self.assertEqual(names(p.session("muse-device", tok)), FIXED_TOOLS)
+        self.assertEqual(names(p.session("muse-device", tok)), MUSE_TOOLS)
         self.assertEqual(p.raw("muse-device", tok, "canvas_status")["error"], "forbidden_scope")
         muse = next(x for x in a.assistants() if x["id"] == "muse")
         self.assertEqual((muse["bridge"]["state"], muse["level"], muse["canvas"]), ("ready", "control", True))

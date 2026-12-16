@@ -58,6 +58,13 @@
   overflow-wrap: anywhere; overflow: hidden; }
 .db-event time { font-size: 24px; margin-bottom: 5px; -webkit-line-clamp: 1; color: #c5d7df; font-variant-numeric: tabular-nums; }
 .db-event:last-child { border-bottom: 1px solid #ffffff35; }
+/* Les cinq échéances restent ensemble à 1080p, y compris sous la bannière temporaire. */
+.db-agenda.db-tasks { top: 126px; }
+.db-tasks #dbNow { font-size: 67px; margin: 16px 0 29px; -webkit-line-clamp: 2; }
+.db-tasks #dbNow.db-long { font-size: 39px; margin-bottom: 16px; }
+.db-tasks #dbNext { margin: 20px 0 14px; }
+.db-tasks .db-event { height: 120px; font-size: 29px; line-height: 1.09; }
+.db-tasks .db-event time { font-size: 23px; color: #ffda9c; }
 #dbTalk { position: absolute; left: 121px; top: 210px; right: 131px; height: 660px; display: flex; align-items: center; gap: 110px; }
 #dbSpeaker { width: 420px; text-align: center; font-weight: 550; font-size: 44px; }
 #dbSpeaker .db-face { width: 375px; height: 375px; margin: 0 auto 32px; }

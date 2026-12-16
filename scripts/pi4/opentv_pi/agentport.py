@@ -30,6 +30,8 @@ DISPLAY_MIN_INTERVAL_S = 5.0
 # Débits par AGENT (tous comptes confondus : ils protègent l'écran et le lecteur, pas le socket) : outil -> fenêtres
 # (nombre maximal, durée en s). Aucune boucle de clics ni rafale de propositions/lancements n'est possible.
 TOOL_RATES = {
+    "dashboard_update": ((1, 3.0), (30, 600.0)),
+    "dashboard_state": ((1, 1.0), (60, 600.0)),
     "display_message": ((1, DISPLAY_MIN_INTERVAL_S),),
     "present_title": ((1, 3.0), (20, 600.0)),
     "play_title": ((1, 10.0), (6, 600.0)),
@@ -55,7 +57,7 @@ class _Stamp(float):
 
 
 def _tool(name):
-    """-> (schéma, module) d'un outil connu : catalogue fixe (tools, 12 outils) puis outils Canvas facultatifs."""
+    """-> (schéma, module) d'un outil connu : catalogue fixe (tools, 14 outils) puis outils Canvas facultatifs."""
     for mod in (tools, canvas_tools):
         t = mod.TOOL_BY_NAME.get(name) if isinstance(name, str) else None
         if t is not None:
@@ -153,7 +155,7 @@ class AgentService:
         t, mod = _tool(tool)
         if t is None:
             return self._deny(agent, None, None, "unknown_tool", t0)
-        if t["scope"] not in scopes:   # droits relus à CET appel (jamais ceux d'une liste d'outils antérieure)
+        if t["scope"] not in scopes or not tools.permitted(tool, agent):   # droits relus à CET appel (jamais ceux d'une liste d'outils antérieure)
             return self._deny(agent, tool, None, "forbidden_scope", t0)
         try:
             a = mod.validate_args(tool, args)
